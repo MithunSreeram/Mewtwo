@@ -106,3 +106,11 @@ def timeout() -> int:
 
 def concurrency() -> int:
     return int(os.environ.get("MEWTWO_CONCURRENCY", "20"))
+
+
+def bb_header() -> dict:
+    """Return X-BUG-BOUNTY header dict if MEWTWO_BB_USERNAME is set."""
+    username = os.environ.get("MEWTWO_BB_USERNAME", "")
+    if username:
+        return {"X-BUG-BOUNTY": username}
+    return {}

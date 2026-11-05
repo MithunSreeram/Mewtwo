@@ -5,14 +5,14 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import httpx
-
+from ... import config
 from ...db import get_db
 from ...models.finding import Finding, Severity, FindingStatus, Evidence
 from ...models.surface import AttackVector, VectorCategory
 from ...storage.findings import FindingRepository
 from ...storage.surface import SurfaceRepository
 from ...utils.console import console, info, success, warn
+from ...utils.http import make_client
 from .checks import ALL_CHECKS
 from .checks.base import BaseCheck, FindingDraft
 
@@ -61,12 +61,8 @@ async def run_hunt(
 
     all_findings: list[Finding] = []
 
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(15.0),
-        follow_redirects=True,
-        verify=False,
-        headers={"User-Agent": "Mozilla/5.0"},
-    ) as http:
+    bb_header = config.bb_header()
+    async with make_client(headers=bb_header) as http:
         for vector_row in unchecked:
             vector = AttackVector(
                 id=vector_row["id"],
