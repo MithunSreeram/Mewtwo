@@ -180,3 +180,56 @@ def _ensure_schema(db: sqlite_utils.Database) -> None:
             "excluded_vulns": str,
             "notes": str,
         }, pk="target_id")
+
+    # v0.5 — captured traffic (HAR / Burp import) = the app model's raw material
+    if "traffic" not in db.table_names():
+        db["traffic"].create({
+            "id": str,
+            "target_id": str,
+            "source": str,          # har / burp / authz-replay
+            "session": str,         # who sent it (e.g. alice), "" if unknown
+            "method": str,
+            "url": str,
+            "host": str,
+            "path": str,
+            "template": str,        # /api/orders/{id}
+            "params_json": str,
+            "req_headers_json": str,
+            "req_body": str,
+            "status": int,
+            "resp_type": str,
+            "resp_len": int,
+            "resp_body": str,       # capped at 64 KB
+            "in_scope": int,
+            "imported_at": str,
+        }, pk="id")
+        db["traffic"].create_index(["target_id", "method", "url", "session"], if_not_exists=True)
+
+    if "authz_sessions" not in db.table_names():
+        db["authz_sessions"].create({
+            "id": str,
+            "target_id": str,
+            "name": str,
+            "headers_json": str,    # auth headers this identity sends (Cookie, Authorization, ...)
+            "notes": str,
+        }, pk="id")
+        db["authz_sessions"].create_index(["target_id", "name"], unique=True, if_not_exists=True)
+
+    if "authz_results" not in db.table_names():
+        db["authz_results"].create({
+            "id": str,
+            "target_id": str,
+            "traffic_id": str,
+            "template": str,
+            "method": str,
+            "url": str,
+            "owner": str,
+            "session": str,         # replayed as
+            "status": int,
+            "resp_len": int,
+            "verdict": str,         # same / denied / different / public / error
+            "detail": str,
+            "raw_request": str,
+            "raw_response": str,
+            "run_at": str,
+        }, pk="id")

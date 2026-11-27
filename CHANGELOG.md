@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0 — app model + authorization matrix (27 Nov 2026)
+### Added
+- `mewtwo app import <file> --session alice`: import a HAR (browser dev tools) or Burp XML (Save items). Sends nothing;
+  out-of-scope entries are kept for reference and never replayed.
+- `mewtwo app endpoints [--unvisited]`: endpoints by method + path template (`/api/orders/{id}`), parameters, ID-like
+  parameters (IDOR candidates), who saw them, and JS-discovered routes you never visited ("test first").
+- `mewtwo authz session add bob --header 'Cookie: session=...'` (+ `list`, `remove`).
+- `mewtwo authz run`: replays captured requests as every session and as anonymous, through the scope guard.
+  Verdicts: same / denied / different / public. "Same data as the owner" becomes a draft IDOR / broken access control
+  finding with the owner's and the other identity's responses as evidence. Public endpoints (anonymous gets the same)
+  are never reported. Only GET/HEAD/OPTIONS unless `--unsafe-methods`.
+- `mewtwo authz matrix`: endpoint × identity table.
+- Lab: a logged-in area (alice/bob/admin) with an IDOR, a broken admin check, and three correct endpoints; tests prove
+  the matrix flags only the two real bugs.
+
 ## 0.4.0 — precise checks (27 Nov 2026)
 ### Changed
 - **XSS:** marker-based and context-aware. HTML responses only; a probe shows which characters survive; a confirming

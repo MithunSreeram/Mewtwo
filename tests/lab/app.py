@@ -10,10 +10,18 @@ Each route is one known case, so tests can assert exactly what Mewtwo should and
   /item?id=    SQL error when the id contains a quote -> SQLi (error-based) must be found
   /docs?topic= page that always mentions SQLSTATE     -> must NOT be reported as SQLi (baseline)
   /link?to=    value escaped into href="..."           -> javascript: URL XSS must be found
+
+Logged-in area (Cookie: session=alice | bob | admin). Alice owns order 1 / profile 1, bob owns 2:
+  /api/orders?id=   any logged-in user reads any order         -> IDOR must be found
+  /api/me           your own profile                            -> different per user: no finding
+  /api/profile?id=  checks ownership (403 for others)           -> denied: no finding
+  /admin/users      should be admin-only, but any login works   -> broken access control must be found
+  /public/news      same for everyone, even logged out          -> public: no finding
 """
 from __future__ import annotations
 
 import html
+import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -23,6 +31,17 @@ INDEX = (
     '<a href="/api/user?id=1">user</a> <a href="/file?name=a.txt">file</a> <a href="/item?id=7">item</a> '
     '<a href="/docs?topic=errors">docs</a> <a href="/link?to=/home">link</a><script src="/app.js"></script>'
 )
+
+
+USERS = {
+    "alice": {"id": "1", "name": "alice", "email": "alice@example.test", "role": "user"},
+    "bob": {"id": "2", "name": "bob", "email": "bob@example.test", "role": "user"},
+    "admin": {"id": "3", "name": "admin", "email": "admin@example.test", "role": "admin"},
+}
+ORDERS = {
+    "1": {"order": "1", "owner": "alice", "item": "Keyboard", "address": "1 Alice Street"},
+    "2": {"order": "2", "owner": "bob", "item": "Mouse", "address": "2 Bob Road"},
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -37,8 +56,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body.encode())
 
+    def _user(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "session" and v in USERS:
+                return v
+        return None
+
     def do_GET(self):  # noqa: N802
         u = urlparse(self.path)
+        user = self._user()
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/":
             self._send(200, INDEX)
@@ -64,6 +91,31 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, f"<h1>{html.escape(q.get('topic', ''))}</h1><p>Common errors: SQLSTATE[42000] means a syntax problem.</p>")
         elif u.path == "/link":
             self._send(200, f'<a href="{html.escape(q.get("to", "/"))}">continue</a>')
+        elif u.path == "/api/orders":
+            if not user:
+                return self._send(401, '{"error": "login required"}', "application/json")
+            oid = q.get("id", "1")
+            order = ORDERS.get(oid)
+            if not order:
+                return self._send(404, '{"error": "no such order"}', "application/json")
+            self._send(200, json.dumps(order), "application/json")  # BUG: no owner check
+        elif u.path == "/api/me":
+            if not user:
+                return self._send(401, '{"error": "login required"}', "application/json")
+            self._send(200, json.dumps(USERS[user]), "application/json")
+        elif u.path == "/api/profile":
+            if not user:
+                return self._send(401, '{"error": "login required"}', "application/json")
+            pid = q.get("id", "")
+            if USERS[user]["id"] != pid:
+                return self._send(403, '{"error": "forbidden"}', "application/json")
+            self._send(200, json.dumps(USERS[user]), "application/json")
+        elif u.path == "/admin/users":
+            if not user:  # BUG: should also require role == admin
+                return self._send(302, "", headers={"Location": "/login"})
+            self._send(200, json.dumps(list(USERS.values())), "application/json")
+        elif u.path == "/public/news":
+            self._send(200, "<h1>News</h1><p>Mewtwo lab is open.</p>")
         elif u.path == "/app.js":
             self._send(200, 'const API_KEY="AKIAABCDEFGHIJKLMNOP"; fetch("/api/user?id=1")', "application/javascript")
         else:
