@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0 — precise checks (27 Nov 2026)
+### Changed
+- **XSS:** marker-based and context-aware. HTML responses only; a probe shows which characters survive; a confirming
+  payload carrying a unique marker must come back intact where it would execute (new tag, attribute breakout, or
+  `javascript:` at the start of href/src/action). Escaped reflections and JSON APIs are no longer reported.
+- **Open redirect:** uses the reserved, never-resolving `mewtwo-redirect.example` as the target, never follows the
+  redirect, and decides from the `Location` header resolved the way a browser would.
+- **SQLi:** read-only probes only (removed `'; DROP TABLE users--`); error-based findings need errors that are not
+  already on the normal page; boolean-blind needs a stable TRUE response that looks like the baseline.
+- **Path traversal:** generic names (`name`, `f`, `key`) count on file-ish paths; skipped when the normal page already
+  shows passwd-like content.
+- **Surface map:** parameter names are matched as whole words/parts (`id` matches `user_id`, not `hidden`); a `file`
+  parameter is no longer called an upload (needs `/upload` in the path or a file input); new vectors for reflection
+  candidates on HTML pages and path traversal candidates; two parameters on one URL are no longer merged.
+
+### Tests
+- Lab gained `/item` (SQL error), `/docs` (always mentions SQLSTATE), `/link` (javascript: in href). The three v0.2
+  known gaps now pass, plus tests for the new cases, read-only SQLi probes and the redirect canary.
+
 ## 0.3.0 — scope guard (27 Nov 2026)
 ### Added
 - `mewtwo/guard.py`: every request to a target goes through one transport that checks scope, applies the program's

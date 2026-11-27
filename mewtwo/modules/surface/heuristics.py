@@ -24,11 +24,11 @@ def map_from_recon(
     vectors.extend(_check_js_secrets(target_id, js_secrets))
     vectors.extend(_check_subdomains(target_id, subdomains))
 
-    # Deduplicate by (category, url)
+    # Deduplicate by (category, url, parameters, title): two params on one URL are two vectors
     seen: set[tuple] = set()
     unique: list[AttackVector] = []
     for v in vectors:
-        key = (v.category, v.url)
+        key = (v.category, v.url, tuple(v.parameters), v.title)
         if key not in seen:
             seen.add(key)
             unique.append(v)
@@ -46,21 +46,40 @@ _LOGIN_PATTERNS = re.compile(
 _ADMIN_PATTERNS = re.compile(
     r"admin|dashboard|manage|control|panel|backoffice|backend|staff|internal", re.I
 )
-_FILE_UPLOAD_PATTERNS = re.compile(
-    r"upload|import|attach|file|document|media|avatar|photo|image", re.I
-)
-_REDIRECT_PARAMS = re.compile(
-    r"redirect|return|next|url|goto|target|destination|redir|continue", re.I
-)
-_IDOR_PARAMS = re.compile(
-    r"\bid\b|user_id|account_id|order_id|invoice_id|ticket_id|record_id|uid|uuid", re.I
-)
-_SSRF_PARAMS = re.compile(
-    r"url|uri|path|src|source|dest|destination|target|proxy|fetch|load|import|callback", re.I
-)
-_SQLI_PARAMS = re.compile(
-    r"search|query|q|keyword|filter|sort|order|id|page|limit|offset|where|having", re.I
-)
+# Uploads: only when the path says so or a form has a file input. A param called `file` is not an upload.
+_FILE_UPLOAD_PATTERNS = re.compile(r"upload|attach|avatar", re.I)
+_FILE_INPUT = re.compile(r"type=[\"']?file|multipart/form-data", re.I)
+
+
+class _NameMatcher:
+    """Matches a parameter whose name, or one of its parts, is one of `words`.
+    Parts are split on `_ - .` and camelCase: `user_id` -> user, id; `redirectUrl` -> redirect, url.
+    So `id` matches `user_id` but not `hidden`, and `q` matches `q` but not `qty`."""
+
+    def __init__(self, *words: str):
+        self.words = {w.lower() for w in words}
+
+    def search(self, name: str) -> bool:
+        parts = re.split(r"[_\-.\[\]]+|(?<=[a-z0-9])(?=[A-Z])", name or "")
+        low = (name or "").lower()
+        return low in self.words or any(p.lower() in self.words for p in parts if p)
+
+
+def _name_re(*words: str) -> _NameMatcher:
+    return _NameMatcher(*words)
+
+
+_REDIRECT_PARAMS = _name_re("redirect", "return", "returnto", "next", "url", "goto", "target", "destination",
+                            "dest", "redir", "continue", "callback", "back")
+_IDOR_PARAMS = _name_re("id", "uid", "uuid", "user", "account", "order", "invoice", "ticket", "record", "doc", "profile")
+_SSRF_PARAMS = _name_re("url", "uri", "src", "source", "dest", "destination", "proxy", "fetch", "load", "feed",
+                        "webhook", "callback", "host", "domain", "endpoint", "image_url", "img_url")
+_SQLI_PARAMS = _name_re("search", "query", "q", "keyword", "filter", "sort", "order", "orderby", "id", "page",
+                        "limit", "offset", "where", "category", "cat", "item")
+_PATH_PARAMS = _name_re("file", "filename", "path", "filepath", "page", "doc", "document", "template", "include",
+                        "view", "load", "read", "download", "dir", "folder", "resource", "asset", "conf", "config")
+_GENERIC_FILE_PARAMS = _name_re("name", "f", "fn", "key")
+_FILEISH_PATH = re.compile(r"file|download|read|view|static|attachment|asset|export", re.I)
 
 
 def _check_urls(target_id: str, urls: list[dict]) -> list[AttackVector]:
@@ -112,7 +131,7 @@ def _check_urls(target_id: str, urls: list[dict]) -> list[AttackVector]:
                 source_recon_ids=[url_row.get("id", "")],
             ))
 
-        if _FILE_UPLOAD_PATTERNS.search(url) or any(_FILE_UPLOAD_PATTERNS.search(str(f)) for f in forms):
+        if _FILE_UPLOAD_PATTERNS.search(urlparse(url).path) or any(_FILE_INPUT.search(str(f)) for f in forms):
             vectors.append(AttackVector(
                 id=str(uuid.uuid4()),
                 target_id=target_id,
@@ -126,7 +145,38 @@ def _check_urls(target_id: str, urls: list[dict]) -> list[AttackVector]:
             ))
 
         # Parameter-based heuristics
+        is_html = "html" in (url_row.get("content_type") or "html").lower()
         for param in params:
+            if is_html:
+                vectors.append(AttackVector(
+                    id=str(uuid.uuid4()),
+                    target_id=target_id,
+                    category=VectorCategory.CLIENT_SIDE,
+                    title=f"Reflection candidate: {param} in {urlparse(url).path}",
+                    description=f"Parameter `{param}` on an HTML page — test for reflected XSS.",
+                    url=url,
+                    parameters=[param],
+                    risk_rating="medium",
+                    rationale="Query parameters on HTML pages are the classic reflected XSS entry point.",
+                    source_recon_ids=[url_row.get("id", "")],
+                ))
+
+            if _PATH_PARAMS.search(param) or (
+                _GENERIC_FILE_PARAMS.search(param) and _FILEISH_PATH.search(urlparse(url).path)
+            ):
+                vectors.append(AttackVector(
+                    id=str(uuid.uuid4()),
+                    target_id=target_id,
+                    category=VectorCategory.INJECTION,
+                    title=f"Path traversal candidate: {param} in {urlparse(url).path}",
+                    description=f"Parameter `{param}` looks like it names a file — test for path traversal / LFI.",
+                    url=url,
+                    parameters=[param],
+                    risk_rating="high",
+                    rationale="File-name parameters that reach the filesystem lead to path traversal.",
+                    source_recon_ids=[url_row.get("id", "")],
+                ))
+
             if _REDIRECT_PARAMS.search(param):
                 vectors.append(AttackVector(
                     id=str(uuid.uuid4()),

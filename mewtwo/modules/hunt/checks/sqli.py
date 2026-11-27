@@ -22,7 +22,8 @@ _BOOL_PAYLOADS = [
     ("' OR 1=1--", "' OR 1=2--"),
 ]
 
-_ERROR_PAYLOADS = ["'", '"', "' OR 1=1--", "'; DROP TABLE users--"]
+# Read-only probes only. Never send statements that could change data (no DROP/DELETE/UPDATE).
+_ERROR_PAYLOADS = ["'", '"', "')", "\\"]
 
 
 class SQLiCheck(BaseCheck):
@@ -45,6 +46,12 @@ class SQLiCheck(BaseCheck):
 
         parsed = urlparse(url)
 
+        try:
+            baseline = await client.get(url)
+            baseline_has_errors = bool(_ERROR_PATTERNS.search(baseline.text))
+        except Exception:
+            return []
+
         for param in params[:5]:
             # Error-based probing
             for payload in _ERROR_PAYLOADS:
@@ -57,7 +64,7 @@ class SQLiCheck(BaseCheck):
                 except Exception:
                     continue
 
-                if _ERROR_PATTERNS.search(resp.text):
+                if not baseline_has_errors and _ERROR_PATTERNS.search(resp.text):
                     evidence = self._evidence_snippet(
                         f"GET {test_url}",
                         f"HTTP {resp.status_code}\n{resp.text[:500]}",
@@ -100,9 +107,18 @@ class SQLiCheck(BaseCheck):
                 except Exception:
                     continue
 
-                # Significant response length difference suggests boolean-blind
+                # Boolean-blind: TRUE must look like the normal page, FALSE must differ, and TRUE must be stable
+                try:
+                    true_again = await client.get(true_url)
+                except Exception:
+                    continue
                 len_diff = abs(len(true_resp.text) - len(false_resp.text))
-                if true_resp.status_code != false_resp.status_code or len_diff > 200:
+                stable = abs(len(true_resp.text) - len(true_again.text)) < 20
+                true_like_baseline = (
+                    true_resp.status_code == baseline.status_code
+                    and abs(len(true_resp.text) - len(baseline.text)) < max(50, len(baseline.text) // 10)
+                )
+                if stable and true_like_baseline and (true_resp.status_code != false_resp.status_code or len_diff > 200):
                     evidence = (
                         f"TRUE payload `{true_payload}`: HTTP {true_resp.status_code}, "
                         f"{len(true_resp.text)} bytes\n"

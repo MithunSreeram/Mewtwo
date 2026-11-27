@@ -44,8 +44,18 @@ def _looks_like_success(body: str) -> bool:
     return any(re.search(pat, body, re.I) for pat in _UNIX_SIGNATURES)
 
 
-def _has_file_param(params: list[str]) -> list[str]:
-    return [p for p in params if p.lower() in _FILE_PARAMS]
+_GENERIC_FILE_PARAMS = {"name", "f", "fn", "file_name", "key"}
+_FILEISH_PATH = re.compile(r"file|download|read|view|static|attachment|asset|export|get", re.I)
+
+
+def _has_file_param(params: list[str], path: str = "") -> list[str]:
+    """Parameters that likely name a file. Generic names (`name`, `f`...) only count on file-ish paths."""
+    out = []
+    for p in params:
+        low = p.lower()
+        if low in _FILE_PARAMS or (low in _GENERIC_FILE_PARAMS and _FILEISH_PATH.search(path)):
+            out.append(p)
+    return out
 
 
 class PathTraversalCheck(BaseCheck):
@@ -63,11 +73,17 @@ class PathTraversalCheck(BaseCheck):
         url = vector.url
         params = vector.parameters
 
-        file_params = _has_file_param(params)
+        parsed = urlparse(url)
+        file_params = _has_file_param(params or [], parsed.path)
         if not file_params:
             return []
 
-        parsed = urlparse(url)
+        try:  # baseline: a page that always shows passwd-like text is not a traversal
+            baseline = await client.get(url)
+            if _looks_like_success(baseline.text):
+                return []
+        except Exception:
+            pass
 
         for param in file_params:
             for payload in _TRAVERSAL_PAYLOADS:

@@ -11,16 +11,24 @@ from .... import guard
 
 from .base import BaseCheck, FindingDraft
 
+# A reserved, never-resolving domain (RFC 2606): nobody else ever receives traffic from these tests.
+CANARY_HOST = "mewtwo-redirect.example"
 _REDIRECT_PAYLOADS = [
-    "https://evil.com",
-    "//evil.com",
-    "/\\evil.com",
-    "https:evil.com",
-    "///evil.com",
-    "\x00https://evil.com",
-    "https://evil.com%2f@example.com",
-    "javascript:alert(1)",
+    f"https://{CANARY_HOST}",
+    f"//{CANARY_HOST}",
+    f"/\\{CANARY_HOST}",
+    f"https:{CANARY_HOST}",
+    f"///{CANARY_HOST}",
 ]
+
+
+def redirects_to_canary(request_url: str, location: str) -> bool:
+    """True if a browser following `location` from `request_url` would land on the canary host."""
+    from urllib.parse import urljoin
+
+    loc = location.strip().replace("\\", "/")
+    target = urljoin(request_url, loc)
+    return (urlparse(target).hostname or "").lower() == CANARY_HOST
 
 _REDIRECT_PARAMS = re.compile(
     r"redirect|return|next|url|goto|target|destination|redir|continue|back|forward",
@@ -64,7 +72,7 @@ class OpenRedirectCheck(BaseCheck):
 
                 if resp.status_code in (301, 302, 303, 307, 308):
                     location = resp.headers.get("location", "")
-                    if "evil.com" in location or location.startswith("//") or "javascript:" in location:
+                    if redirects_to_canary(test_url, location):
                         evidence = self._evidence_snippet(
                             f"GET {test_url}",
                             f"HTTP {resp.status_code}\nLocation: {location}",

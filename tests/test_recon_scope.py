@@ -27,7 +27,7 @@ def test_recon_crawls_the_given_domain_over_http(cli, mewtwo_home, lab):
     r = cli("recon", "run", "-d", lab, "--only", "urls", "--no-ai")
     assert r.exit_code == 0, r.output
     assert "unused.example" not in r.output
-    assert "URLs: 6 discovered" in r.output
+    assert "URLs: 10 discovered" in r.output
 
 
 def test_recon_refuses_without_in_scope_rules(cli, mewtwo_home):

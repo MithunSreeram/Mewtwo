@@ -7,6 +7,9 @@ Each route is one known case, so tests can assert exactly what Mewtwo should and
   /api/user?id= JSON response that echoes the id    -> not XSS (JSON), IDOR candidate later
   /file?name=  path traversal ("..")                -> must be found (v0.4)
   /app.js      fake AWS-style key + an API route     -> JS secret + endpoint
+  /item?id=    SQL error when the id contains a quote -> SQLi (error-based) must be found
+  /docs?topic= page that always mentions SQLSTATE     -> must NOT be reported as SQLi (baseline)
+  /link?to=    value escaped into href="..."           -> javascript: URL XSS must be found
 """
 from __future__ import annotations
 
@@ -17,7 +20,8 @@ from urllib.parse import parse_qs, urlparse
 
 INDEX = (
     '<a href="/search?q=hello">search</a> <a href="/safe?q=hi">safe</a> <a href="/go?next=/">go</a> '
-    '<a href="/api/user?id=1">user</a> <a href="/file?name=a.txt">file</a><script src="/app.js"></script>'
+    '<a href="/api/user?id=1">user</a> <a href="/file?name=a.txt">file</a> <a href="/item?id=7">item</a> '
+    '<a href="/docs?topic=errors">docs</a> <a href="/link?to=/home">link</a><script src="/app.js"></script>'
 )
 
 
@@ -50,6 +54,16 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/file":
             leaked = ".." in q.get("name", "")
             self._send(200, "root:x:0:0:root:/root:/bin/bash" if leaked else "file a", "text/plain")
+        elif u.path == "/item":
+            iid = q.get("id", "7")
+            if "'" in iid or '"' in iid:
+                self._send(500, "<p>You have an error in your SQL syntax near '%s'</p>" % html.escape(iid))
+            else:
+                self._send(200, f"<p>Item {html.escape(iid)}</p>")
+        elif u.path == "/docs":
+            self._send(200, f"<h1>{html.escape(q.get('topic', ''))}</h1><p>Common errors: SQLSTATE[42000] means a syntax problem.</p>")
+        elif u.path == "/link":
+            self._send(200, f'<a href="{html.escape(q.get("to", "/"))}">continue</a>')
         elif u.path == "/app.js":
             self._send(200, 'const API_KEY="AKIAABCDEFGHIJKLMNOP"; fetch("/api/user?id=1")', "application/javascript")
         else:
