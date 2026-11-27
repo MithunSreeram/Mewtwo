@@ -204,62 +204,114 @@ def export_cmd(finding_id, fmt, output):
     success(f"Finding exported: {out_path}")
 
 
-@report_group.command("submit")
-@click.argument("finding_id")
-@click.option("--platform", required=True,
-              type=click.Choice(["hackerone", "bugcrowd", "h1", "bc"]),
-              help="Target platform")
-@click.option("--h1-username", envvar="H1_USERNAME")
-@click.option("--h1-token", envvar="H1_API_TOKEN")
-@click.option("--h1-program", envvar="H1_PROGRAM_HANDLE")
-@click.option("--bc-token", envvar="BC_API_TOKEN")
-@click.option("--bc-program", envvar="BC_PROGRAM_CODE")
-@click.option("--dry-run", is_flag=True, help="Preview report body without submitting")
-def submit_cmd(finding_id, platform, h1_username, h1_token, h1_program,
-               bc_token, bc_program, dry_run):
-    """Submit a confirmed finding directly to HackerOne or Bugcrowd."""
-    from .submit import HackerOneClient, BugcrowdClient, _build_h1_report_body
+def _load_finding(db, target_row, finding_id):
     from .builder import _deserialize_finding
 
+    rows = list(db["findings"].rows_where("id LIKE ? AND target_id = ?", [f"{finding_id}%", target_row["id"]]))
+    if len(rows) != 1:
+        error(f"{len(rows)} findings match {finding_id!r}")
+        raise SystemExit(1)
+    return _deserialize_finding(FindingRepository(db)._row_to_dict(dict(rows[0])))
+
+
+def _print_checklist(items):
+    for i in items:
+        mark = "[green]✔[/green]" if i["ok"] else "[red]✘[/red]"
+        console.print(f"  {mark} [bold]{i['item']}[/bold] — {i['detail']}")
+
+
+PLATFORMS = click.Choice(["hackerone", "bugcrowd", "h1", "bc"])
+
+
+@report_group.command("draft")
+@click.argument("finding_id")
+@click.option("--platform", "-p", type=PLATFORMS, required=True)
+@click.option("--keep-auth", is_flag=True, help="Keep real cookies/tokens in the curl (default: placeholders).")
+@click.option("--output", "-o")
+def draft_cmd(finding_id, platform, keep_auth, output):
+    """Draft a platform-style report from saved evidence (with a curl repro). Writes a .md file; submits nothing."""
+    from . import studio
+
     ws, db, target_row = _get_workspace_and_db()
-    repo = FindingRepository(db)
+    f = _load_finding(db, target_row, finding_id)
+    text = studio.draft(f, platform, target_row["name"], keep_auth)
+    out = Path(output) if output else config.reports_dir(ws) / f"{platform}_{f.id[:8]}.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text)
+    success(f"Draft written: {out}")
+    console.print("\nPre-submit checklist:")
+    _print_checklist(studio.checklist(db, f))
 
-    rows = list(db["findings"].rows_where(
-        "id LIKE ? AND target_id = ?", [f"{finding_id}%", target_row["id"]]
-    ))
-    if not rows:
-        error(f"Finding not found: {finding_id}")
-        raise SystemExit(1)
 
-    f = _deserialize_finding(repo._row_to_dict(dict(rows[0])))
-    finding_dict = f.model_dump(mode="json")
+@report_group.command("impact")
+@click.argument("finding_id")
+@click.argument("text")
+def impact_cmd(finding_id, text):
+    """Set the impact paragraph (who is affected, what an attacker gains, preconditions)."""
+    ws, db, target_row = _get_workspace_and_db()
+    f = _load_finding(db, target_row, finding_id)
+    FindingRepository(db).update_fields(f.id, impact=text.strip())
+    success("Impact saved.")
 
-    if dry_run:
-        console.print("[info]Dry run — report body preview:[/info]\n")
-        console.print(_build_h1_report_body(finding_dict))
-        return
 
-    platform = platform.lower()
+@report_group.command("check")
+@click.argument("finding_id")
+@click.argument("item", type=click.Choice(["dup_searched", "verified_by_hand"]))
+@click.option("--note", default="", help="e.g. 'searched hacktivity + disclosed reports for orders IDOR'")
+@click.option("--undo", is_flag=True)
+def check_cmd(finding_id, item, note, undo):
+    """Tick (or --undo) a manual checklist item."""
+    from . import studio
 
-    if platform in ("hackerone", "h1"):
-        if not all([h1_username, h1_token, h1_program]):
-            error("HackerOne requires --h1-username, --h1-token, --h1-program (or env vars H1_USERNAME, H1_API_TOKEN, H1_PROGRAM_HANDLE)")
-            raise SystemExit(1)
-        client = HackerOneClient(h1_username, h1_token, h1_program)
-        result = client.submit(finding_dict)
-
-    elif platform in ("bugcrowd", "bc"):
-        if not all([bc_token, bc_program]):
-            error("Bugcrowd requires --bc-token, --bc-program (or env vars BC_API_TOKEN, BC_PROGRAM_CODE)")
-            raise SystemExit(1)
-        client = BugcrowdClient(bc_token, bc_program)
-        result = client.submit(finding_dict)
-
+    ws, db, target_row = _get_workspace_and_db()
+    f = _load_finding(db, target_row, finding_id)
+    if undo:
+        studio.untick(db, f.id, item)
     else:
-        error(f"Unknown platform: {platform}")
-        raise SystemExit(1)
+        studio.tick(db, f.id, item, note)
+    _print_checklist(studio.checklist(db, f))
 
-    if "error" not in result:
-        # Mark finding as reported
-        repo.update_status(f.id, "reported")
-        success(f"Finding status updated to 'reported'.")
+
+@report_group.command("checklist")
+@click.argument("finding_id")
+def checklist_cmd(finding_id):
+    """Show the pre-submit checklist for a finding."""
+    from . import studio
+
+    ws, db, target_row = _get_workspace_and_db()
+    f = _load_finding(db, target_row, finding_id)
+    items = studio.checklist(db, f)
+    _print_checklist(items)
+    if not studio.ready(items):
+        raise SystemExit(1)
+    success("Ready to submit.")
+
+
+@report_group.command("submit")
+@click.argument("finding_id")
+@click.option("--platform", "-p", type=PLATFORMS, required=True)
+@click.option("--mark-reported", is_flag=True, help="After you pasted it into the platform, mark it reported.")
+def submit_cmd(finding_id, platform, mark_reported):
+    """Manual submit: checks everything, then prints the final report for YOU to paste. Mewtwo never auto-submits."""
+    from . import studio
+
+    ws, db, target_row = _get_workspace_and_db()
+    f = _load_finding(db, target_row, finding_id)
+    items = studio.checklist(db, f)
+    if not studio.ready(items):
+        error("Not ready to submit. Fix these first:")
+        _print_checklist([i for i in items if not i["ok"]])
+        raise SystemExit(1)
+    text = studio.draft(f, platform, target_row["name"])
+    out = config.reports_dir(ws) / f"{platform}_{f.id[:8]}_final.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text)
+    console.print(text)
+    success(f"Checklist green. Final report: {out}")
+    if target_row.get("program_url"):
+        info(f"Paste it into the submission form: {target_row['program_url']}")
+    if mark_reported:
+        FindingRepository(db).update_status(f.id, "reported")
+        success("Marked as reported.")
+    else:
+        info("After submitting, run again with --mark-reported.")

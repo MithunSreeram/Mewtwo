@@ -366,3 +366,28 @@ def delete_cmd(finding_id):
 
     repo.delete(rows[0]["id"])
     success(f"Finding {rows[0]['id'][:8]} deleted.")
+
+
+@findings_group.command("reproduce")
+@click.argument("finding_id")
+@click.option("--times", default=2, show_default=True, help="How many replays (the checklist needs 2 successful).")
+def reproduce_cmd(finding_id, times):
+    """Replay the saved request through the scope guard and compare with the saved response."""
+    import asyncio
+
+    from ..report.builder import _deserialize_finding
+    from ..report.studio import reproduce
+
+    ws, db, target, repo = _get_repo()
+    rows = list(db["findings"].rows_where("id LIKE ? AND target_id = ?", [f"{finding_id}%", target["id"]]))
+    if len(rows) != 1:
+        error(f"{len(rows)} findings match {finding_id!r}")
+        raise SystemExit(1)
+    f = _deserialize_finding(repo._row_to_dict(dict(rows[0])))
+    ok = 0
+    for n in range(1, times + 1):
+        r = asyncio.run(reproduce(db, f))
+        ok += r["reproduced"]
+        mark = "[green]reproduced[/green]" if r["reproduced"] else "[red]not reproduced[/red]"
+        console.print(f"  run {n}: {mark} — {r['detail']}")
+    (success if ok == times else error)(f"{ok}/{times} runs reproduced.")

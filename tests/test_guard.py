@@ -12,8 +12,8 @@ from mewtwo import guard
 from mewtwo.guard import Policy, Rule, Scope
 
 PKG = Path(__file__).resolve().parents[1] / "mewtwo"
-# The only files allowed to build raw httpx clients. report/submit.py talks to platform APIs (removed in v1).
-ALLOWED_RAW_CLIENTS = {"guard.py", "modules/report/submit.py"}
+# The only file allowed to build raw httpx clients. (Platform auto-submit was removed in v1.)
+ALLOWED_RAW_CLIENTS = {"guard.py"}
 
 
 def test_no_module_bypasses_the_guard():

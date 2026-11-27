@@ -93,6 +93,11 @@ async def run_hunt(
                     drafts = await check.run(vector, http, ai)
                     for draft in drafts:
                         finding = _draft_to_finding(draft, target_id)
+                        if draft.raw_request:
+                            from ...models.finding import Evidence as _Ev
+                            finding.evidence.append(_Ev(kind="request", content=draft.raw_request, caption="Request"))
+                            finding.evidence.append(_Ev(kind="response", content=(draft.raw_response or "")[:4000],
+                                                        caption="Response"))
                         # Save raw HTTP evidence to disk if captured
                         if evidence_dir and (draft.raw_request or draft.raw_response):
                             from ...utils.evidence import save_evidence

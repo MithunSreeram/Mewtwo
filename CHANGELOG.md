@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.0 — report studio (27 Nov 2026)
+### Added
+- `mewtwo findings reproduce ID [--times 2]`: replays the saved request through the scope guard and compares it with the
+  saved response (status, redirect Location, body similarity). Runs are stored; dry-run never counts as reproduced.
+- `mewtwo report draft ID --platform hackerone|bugcrowd [--keep-auth]`: report from saved evidence with a curl repro;
+  auth values become placeholders by default.
+- Pre-submit checklist (`report checklist`): in scope, not an excluded vuln class, reproduced twice (latest run ok),
+  confirmed, impact written (`report impact`), duplicate search and manual verification ticked (`report check`).
+- Hunt findings now keep the raw request/response as evidence (needed for reproduce and curl).
+### Changed
+- `mewtwo report submit` is manual-only: it refuses until the checklist is green, then prints the final report for you
+  to paste, and `--mark-reported` updates the status.
+### Removed
+- HackerOne/Bugcrowd API auto-submit (`report/submit.py`). The guard is now the only place that builds HTTP clients.
+
 ## 0.6.0 — recon diff + ideas board + AI analyst (27 Nov 2026)
 ### Added
 - Snapshots after every `recon run`, `recon crawl` and `app import`. `mewtwo recon snapshots` lists them and

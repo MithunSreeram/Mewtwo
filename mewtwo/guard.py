@@ -252,7 +252,7 @@ class GuardTransport(httpx.AsyncBaseTransport):
 
         if self.pol.dry_run:
             self.pol.log(action="dry-run", method=request.method, url=url, passive=self.passive)
-            return httpx.Response(599, request=request, text="")
+            return httpx.Response(599, request=request, text="", headers={"x-mewtwo-dry-run": "1"})
 
         wait = self.pol.limiter.reserve()
         if wait > 0:

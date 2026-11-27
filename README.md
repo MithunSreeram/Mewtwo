@@ -43,8 +43,13 @@ mewtwo scope add          →  Define in-scope domains
 mewtwo recon run          →  Enumerate attack surface
 mewtwo surface map        →  Map attack vectors
 mewtwo hunt run           →  Hunt for vulnerabilities
-mewtwo findings list      →  Review findings
-mewtwo report generate    →  Generate report
+mewtwo app import x.har   →  Import your own browsing (HAR / Burp XML)
+mewtwo authz run          →  Replay as other test accounts (IDOR / BAC matrix)
+mewtwo recon diff         →  What's new since the last run
+mewtwo ideas suggest      →  AI analyst: ranked hypotheses from stored data
+mewtwo findings reproduce →  Replay saved evidence through the scope guard
+mewtwo report draft       →  Platform-style draft with curl repro
+mewtwo report submit      →  Checklist gate, then YOU paste it (no auto-submit)
 ```
 
 ---
@@ -223,6 +228,21 @@ mewtwo report generate --output ~/reports/example-report.md
 ```
 
 Reports are saved to `~/.mewtwo/workspaces/<slug>/reports/` by default.
+
+#### Report studio (v1): one finding, one great report
+
+```bash
+mewtwo findings reproduce 3f2a --times 2
+mewtwo findings status 3f2a confirmed
+mewtwo report impact 3f2a "Any logged-in user can read every other customer's orders and addresses."
+mewtwo report check 3f2a dup_searched --note "searched hacktivity + disclosed reports"
+mewtwo report check 3f2a verified_by_hand
+mewtwo report draft 3f2a --platform hackerone     # or bugcrowd
+mewtwo report submit 3f2a --platform hackerone    # refuses until the checklist is green; prints text to paste
+```
+
+Mewtwo never submits to a platform API. Cookies/tokens in the curl repro become placeholders unless `--keep-auth`.
+See `docs/08-report.md` for the checklist.
 
 ---
 

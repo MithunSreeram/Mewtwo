@@ -244,6 +244,27 @@ def _ensure_schema(db: sqlite_utils.Database) -> None:
             "data_json": str,       # {kind: [sorted items]}
         }, pk="id")
 
+    # v1.0 — report studio: reproduction runs and manual checklist ticks
+    if "repro_runs" not in db.table_names():
+        db["repro_runs"].create({
+            "id": str,
+            "finding_id": str,
+            "run_at": str,
+            "status": int,
+            "reproduced": int,      # 1 = same result as the saved evidence
+            "detail": str,
+            "raw_response": str,
+        }, pk="id")
+
+    if "report_checks" not in db.table_names():
+        db["report_checks"].create({
+            "id": str,              # finding_id:item
+            "finding_id": str,
+            "item": str,            # dup_searched / verified_by_hand
+            "note": str,
+            "at": str,
+        }, pk="id")
+
     if "ideas" not in db.table_names():
         db["ideas"].create({
             "id": str,

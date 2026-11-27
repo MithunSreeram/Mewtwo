@@ -114,117 +114,28 @@ severity buckets without calling `filter()` inside the template.
 
 ---
 
-## submit.py — Platform Submission
+## studio.py — Report Studio (v1.0)
 
-### HackerOne
+Mewtwo never submits a report for you. Platform API auto-submit (the old `submit.py`) was removed in v1: a bad
+automated report costs reputation, and the hunter should read every word before it goes out.
 
-HackerOne uses HTTP Basic Auth (username + API token):
+- `draft(finding, platform)` builds a HackerOne-style (Summary / Steps To Reproduce / Impact) or Bugcrowd-style
+  (VRT hint / Description / PoC / Impact) report from the saved evidence. The last saved request becomes a ready-to-run
+  `curl`; cookies and tokens become placeholders like `<COOKIE_OF_TEST_ACCOUNT>` unless `--keep-auth`.
+- `reproduce(db, finding)` replays the saved request through the scope guard (scope, rate limit, program headers,
+  request log, dry-run) and compares the result with the saved response: same status, same `Location` for redirects,
+  body at least 90% similar otherwise. Every run is stored in `repro_runs`.
+- `checklist(db, finding)` must be all green before `report submit` prints the final text:
 
-```python
-class HackerOneClient:
-    def __init__(self, username, api_token, program_handle):
-        self.auth = (username, api_token)   # → httpx auth tuple
-        self.program = program_handle
-```
-
-The submission payload follows the HackerOne v1 JSON:API format:
-
-```python
-payload = {
-    "data": {
-        "type": "report",
-        "attributes": {
-            "title": title,
-            "vulnerability_information": description,   # markdown body
-            "severity_rating": severity,                # "high", "medium", etc.
-            "impact": finding.get("impact", ""),
-        },
-        "relationships": {
-            "severity": {
-                "data": {"type": "severity", "attributes": {"rating": severity}}
-            }
-        }
-    }
-}
-
-resp = client.post(f"{_H1_API}/reports", json=payload, params={"program_handle": self.program})
-```
-
-The program handle is passed as a query param per H1 docs, not in the body. On
-success, the response includes the report ID, and the URL
-`https://hackerone.com/reports/{id}` is printed.
-
-**Report body** is assembled by `_build_h1_report_body`:
-
-```python
-def _build_h1_report_body(finding: dict) -> str:
-    steps = finding.get("reproduction_steps", [])
-    steps_str = "\n".join(f"{i+1}. {s}" for i, s in enumerate(steps))
-    return f"""## Summary
-{finding.get('description')}
-
-## Impact
-{finding.get('impact')}
-
-## Steps to Reproduce
-{steps_str}
-
-## Affected URL
-`{finding.get('url')}`"""
-```
-
-Numbered steps from `reproduction_steps` (a list populated by AI enrichment or
-manually). H1 triagers expect this exact structure.
-
-### Bugcrowd
-
-Bugcrowd uses a Bearer token and the v4 `application/vnd.bugcrowd.v4+json` content
-type:
-
-```python
-class BugcrowdClient:
-    def _headers(self):
-        return {
-            "Authorization": f"Token {self.token}",
-            "Accept": "application/vnd.bugcrowd.v4+json",
-            "Content-Type": "application/json",
-        }
-```
-
-Severity is an integer (1–5) rather than a string:
-
-```python
-def _severity_map(self, severity: str) -> int:
-    return {"critical": 1, "high": 2, "medium": 3, "low": 4, "informational": 5}.get(
-        severity.lower(), 3
-    )
-```
-
-The `vrt_id` maps the internal vuln class to Bugcrowd's Vulnerability Rating
-Taxonomy:
-
-```python
-def _vuln_class_to_vrt(vuln_class: str) -> str:
-    mapping = {
-        "XSS":           "cross_site_scripting_xss",
-        "SQLi":          "sql_injection",
-        "SSRF":          "server_side_request_forgery_ssrf",
-        "IDOR":          "broken_object_level_authorization",
-        "XXE":           "xml_external_entity_xxe",
-        "Path Traversal":"path_traversal",
-        "CORS":          "cross_origin_resource_sharing_cors",
-        "Missing Rate Limiting": "lack_of_rate_limiting",
-    }
-    for key, vrt in mapping.items():
-        if key.lower() in vuln_class.lower():
-            return vrt
-    return "other"
-```
-
-`if key.lower() in vuln_class.lower()` does substring matching, so `"Reflected XSS"`
-and `"Stored XSS"` both map to `cross_site_scripting_xss`.
-
----
+| Item | How it's checked |
+|---|---|
+| `in_scope` | scope guard allows the finding URL (re-checked every time) |
+| `eligible` | vuln class/title not in `program set --exclude-vuln` |
+| `reproduced_twice` | at least 2 successful `findings reproduce` runs, and the latest one succeeded |
+| `confirmed` | finding status is `confirmed` (you looked at it) |
+| `impact_written` | an impact paragraph of 40+ characters (`report impact`) |
+| `dup_searched` | manual tick: `report check ID dup_searched --note "..."` |
+| `verified_by_hand` | manual tick: you reproduced it in a browser/Burp and understand the root cause |
 
 ## report/cli.py — Report Commands
 
@@ -262,30 +173,19 @@ def generate_cmd(fmt, ai_summary, output):
 Only `confirmed` and `draft` findings go into the report — hunt-discovered findings
 in `DRAFT` status are included so you can generate a draft report mid-engagement.
 
-### `mewtwo report submit`
+### `mewtwo report draft / impact / check / checklist / submit`
 
-```python
-@report_group.command("submit")
-@click.option("--platform", type=click.Choice(["hackerone","bugcrowd"]), required=True)
-@click.option("--finding", "finding_id", required=True)
-@click.option("--username")   # H1 only
-@click.option("--token", required=True)
-@click.option("--program", required=True)
-def submit_cmd(platform, finding_id, username, token, program):
-    finding_dict = repo._row_to_dict(dict(rows[0]))
-
-    if platform == "hackerone":
-        client = HackerOneClient(username, token, program)
-    else:
-        client = BugcrowdClient(token, program)
-
-    client.submit(finding_dict)
+```bash
+mewtwo findings reproduce 3f2a --times 2           # through the guard; stored as evidence of reproducibility
+mewtwo findings status 3f2a confirmed
+mewtwo report impact 3f2a "Any logged-in user can read every other customer's orders and addresses."
+mewtwo report check 3f2a dup_searched --note "hacktivity + disclosed reports: nothing for /api/orders"
+mewtwo report check 3f2a verified_by_hand
+mewtwo report draft 3f2a --platform hackerone       # .md in the workspace reports/ dir
+mewtwo report checklist 3f2a                        # exit 1 until all green
+mewtwo report submit 3f2a --platform hackerone      # prints the final text for you to paste; never calls an API
+mewtwo report submit 3f2a --platform hackerone --mark-reported   # after you pasted it
 ```
-
-Tokens are passed as CLI options (not stored in the DB) — so they come from your
-shell environment via `--token $H1_TOKEN`, not written to disk.
-
----
 
 ## The Blank Page Bug
 
