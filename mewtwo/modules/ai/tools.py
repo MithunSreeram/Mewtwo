@@ -189,3 +189,28 @@ CVSS_TOOL = {
         ],
     },
 }
+
+
+IDEAS_TOOL = {
+    "name": "report_ideas",
+    "description": "Report ranked, testable hypotheses for the hunter to try manually.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "ideas": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "endpoint": {"type": "string", "description": "e.g. 'GET api.example.com/api/orders/{id}'"},
+                        "hypothesis": {"type": "string", "description": "One specific, testable question."},
+                        "rationale": {"type": "string", "description": "Which stored data points to it."},
+                        "priority": {"type": "string", "enum": ["high", "medium", "low"]},
+                    },
+                    "required": ["endpoint", "hypothesis", "rationale", "priority"],
+                },
+            }
+        },
+        "required": ["ideas"],
+    },
+}

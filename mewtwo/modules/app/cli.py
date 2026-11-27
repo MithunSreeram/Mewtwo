@@ -35,6 +35,9 @@ def app_import(file, session):
     success(f"Imported {stored} request(s)" + (f" as {session}" if session else "") + ".")
     if oos:
         warn(f"{oos} of them are out of scope: kept for reference, never replayed.")
+    from ..recon.snapshots import take
+
+    take(db, tid, f"app import {file}")
 
 
 @app_group.command("endpoints")

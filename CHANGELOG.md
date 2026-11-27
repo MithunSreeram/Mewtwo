@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 — recon diff + ideas board + AI analyst (27 Nov 2026)
+### Added
+- Snapshots after every `recon run`, `recon crawl` and `app import`. `mewtwo recon snapshots` lists them and
+  `mewtwo recon diff [--from ID --to ID] [--json]` shows new/removed subdomains, ports, tech, endpoints, parameters and
+  JS findings. New attack surface is where duplicates are rarest. JS secrets are stored in snapshots only as a hash.
+- `mewtwo ideas`: a hypothesis board per endpoint (`ideas add/list/show/set --status idea|testing|dead_end|finding --note`).
+- `mewtwo ideas suggest`: the AI analyst reads only stored data (endpoint templates, ID params, who saw what, unvisited JS
+  routes, latest diff, authz verdicts, tech, program exclusions) and proposes ranked hypotheses. It sends no traffic and
+  never sees cookies, auth headers or response bodies.
+### Changed
+- AI calls default to `claude-opus-5-5`, use server-side fallbacks and treat a refusal as "no result".
+
 ## 0.5.0 — app model + authorization matrix (27 Nov 2026)
 ### Added
 - `mewtwo app import <file> --session alice`: import a HAR (browser dev tools) or Burp XML (Save items). Sends nothing;

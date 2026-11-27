@@ -75,15 +75,23 @@ class AIClient:
         tool: dict,
         max_tokens: int = 4096,
     ) -> dict:
-        """Force a single tool call and return its input as a dict."""
-        response = self.client.messages.create(
+        """Ask for exactly one call of `tool` and return its input as a dict ({} on refusal or no call).
+
+        Current models reject a forced tool_choice, so the tool is offered with tool_choice=auto and the system
+        prompt names it. Server-side refusal fallbacks are on: if the model declines, the API retries the same
+        request on a fallback model inside the same call."""
+        response = self.client.beta.messages.create(
             model=self.model,
             max_tokens=max_tokens,
-            system=system,
+            system=f"{system}\n\nAnswer only by calling the `{tool['name']}` tool exactly once.",
             messages=messages,
             tools=[tool],
-            tool_choice={"type": "tool", "name": tool["name"]},
+            tool_choice={"type": "auto"},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
         )
+        if response.stop_reason == "refusal":
+            return {}
         for block in response.content:
             if block.type == "tool_use":
                 return block.input  # type: ignore[return-value]
@@ -174,6 +182,23 @@ class AIClient:
             messages=[{"role": "user", "content": user_msg}],
             tool=TRIAGE_TOOL,
         )
+
+    def suggest_ideas(self, context: dict, max_ideas: int = 10) -> dict:
+        """Ranked hypotheses from stored data only (see modules/ideas/board.analyst_context)."""
+        import json as _json
+
+        from .tools import IDEAS_TOOL
+
+        system = (
+            "You are a senior bug bounty hunter reviewing another hunter's notes on an authorized, in-scope program. "
+            "Suggest specific, testable hypotheses for the hunter to try by hand: broken access control and IDOR "
+            "(ID-like params, endpoints only some identities saw), unvisited routes from JS, new attack surface since "
+            "the last snapshot, business logic around the endpoints you see. Rank by likely impact and novelty. "
+            "Skip anything already in existing_ideas and any vuln class listed in program_ineligible_vulns. "
+            "Never suggest attacking hosts that are not in the endpoint list, denial of service, or social engineering."
+        )
+        user = f"Stored data for this target (JSON):\n{_json.dumps(context, indent=1)[:60000]}\n\nGive up to {max_ideas} ideas."
+        return self.complete_with_tool(system=system, messages=[{"role": "user", "content": user}], tool=IDEAS_TOOL)
 
     def generate_payloads(
         self,

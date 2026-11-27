@@ -395,6 +395,7 @@ from .modules.report.cli import report_group
 from .modules.ai.cli import ai_group
 from .modules.app.cli import app_group
 from .modules.authz.cli import authz_group
+from .modules.ideas.cli import ideas_group
 
 cli.add_command(recon_group)
 cli.add_command(surface_group)
@@ -404,6 +405,7 @@ cli.add_command(report_group)
 cli.add_command(ai_group)
 cli.add_command(app_group)
 cli.add_command(authz_group)
+cli.add_command(ideas_group)
 
 
 @cli.command("export")

@@ -233,3 +233,28 @@ def _ensure_schema(db: sqlite_utils.Database) -> None:
             "raw_response": str,
             "run_at": str,
         }, pk="id")
+
+    # v0.6 — recon snapshots (for `recon diff`) and the ideas board
+    if "snapshots" not in db.table_names():
+        db["snapshots"].create({
+            "id": str,
+            "target_id": str,
+            "label": str,           # what produced it: recon run / crawl / app import
+            "created_at": str,
+            "data_json": str,       # {kind: [sorted items]}
+        }, pk="id")
+
+    if "ideas" not in db.table_names():
+        db["ideas"].create({
+            "id": str,
+            "target_id": str,
+            "endpoint": str,
+            "hypothesis": str,
+            "rationale": str,
+            "priority": str,        # high / medium / low
+            "status": str,          # idea / testing / dead_end / finding
+            "notes": str,
+            "source": str,          # me / ai
+            "created_at": str,
+            "updated_at": str,
+        }, pk="id")

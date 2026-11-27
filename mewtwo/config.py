@@ -93,7 +93,7 @@ def anthropic_api_key() -> str | None:
 
 
 def model() -> str:
-    return os.environ.get("MEWTWO_MODEL", "claude-opus-4-5")
+    return os.environ.get("MEWTWO_MODEL", "claude-opus-5-5")
 
 
 def proxy() -> str | None:

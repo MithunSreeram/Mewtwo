@@ -77,6 +77,10 @@ def run_recon(domain, only, passive_only, no_ai):
     console.print("\n[bold]Recon Summary:[/bold]")
     for k, v in summary.items():
         console.print(f"  {k}: [info]{v}[/info]")
+    from .snapshots import take
+
+    take(db, target.id, "recon run")
+    console.print("[dim]Snapshot saved. See what changed since last time: mewtwo recon diff[/dim]")
 
 
 @recon_group.command("subdomains")
@@ -181,6 +185,9 @@ def crawl_cmd(url, depth, scope_only):
     if len(urls) > 50:
         console.print(f"[dim]... and {len(urls) - 50} more[/dim]")
     success(f"{len(urls)} URLs saved.")
+    from .snapshots import take
+
+    take(db, target_row["id"], f"crawl {url}")
 
 
 @recon_group.command("js")
@@ -302,3 +309,65 @@ def show_cmd(data_type):
             for s in secrets:
                 t.add_row(s["secret_type"], s["value"][:60], s.get("confidence", ""))
             console.print(t)
+
+
+@recon_group.command("snapshots")
+def snapshots_cmd():
+    """List recon snapshots (one per recon run / crawl / traffic import)."""
+    import json
+
+    from .snapshots import history
+
+    ws, db, target_row = _get_workspace_and_target()
+    rows = history(db, target_row["id"])
+    if not rows:
+        info("No snapshots yet. They are taken after recon run, recon crawl and app import.")
+        return
+    t = Table("#", "ID", "When", "From", "Endpoints", "Subdomains")
+    for i, r in enumerate(rows, 1):
+        d = json.loads(r["data_json"])
+        t.add_row(str(i), r["id"][:8], r["created_at"], r["label"], str(len(d.get("endpoints", []))),
+                  str(len(d.get("subdomains", []))))
+    console.print(t)
+
+
+@recon_group.command("diff")
+@click.option("--from", "frm", default=None, help="Older snapshot ID prefix (default: the one before the latest).")
+@click.option("--to", "to", default=None, help="Newer snapshot ID prefix (default: the latest).")
+@click.option("--json", "as_json", is_flag=True, help="Print the diff as JSON.")
+def diff_cmd(frm, to, as_json):
+    """What's new since the last snapshot: subdomains, ports, tech, endpoints, parameters, JS findings."""
+    import json
+
+    from .snapshots import diff, history
+
+    ws, db, target_row = _get_workspace_and_target()
+    rows = history(db, target_row["id"])
+    if len(rows) < 2 and not (frm and to):
+        info("Need at least two snapshots to compare. Run recon again later, then: mewtwo recon diff")
+        return
+
+    def pick(prefix, default):
+        if not prefix:
+            return default
+        match = [r for r in rows if r["id"].startswith(prefix)]
+        if not match:
+            raise click.BadParameter(f"no snapshot starts with {prefix!r}")
+        return match[-1]
+
+    new = pick(to, rows[-1])
+    old = pick(frm, rows[rows.index(new) - 1] if rows.index(new) > 0 else rows[0])
+    d = diff(json.loads(old["data_json"]), json.loads(new["data_json"]))
+    if as_json:
+        click.echo(json.dumps({"from": old["id"], "to": new["id"], "changes": d}, indent=1))
+        return
+    console.print(f"[bold]{old['created_at']}[/bold] ({old['label']}) → [bold]{new['created_at']}[/bold] ({new['label']})")
+    if not d:
+        info("Nothing changed.")
+        return
+    for kind, ch in d.items():
+        console.print(f"\n[bold]{kind}[/bold]  +{len(ch['added'])} / -{len(ch['removed'])}")
+        for item in ch["added"][:50]:
+            console.print(f"  [green]+ {item}[/green]")
+        for item in ch["removed"][:20]:
+            console.print(f"  [dim]- {item}[/dim]")
