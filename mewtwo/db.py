@@ -170,3 +170,13 @@ def _ensure_schema(db: sqlite_utils.Database) -> None:
             "updated_at": str,
             "tags_json": str,
         }, pk="id")
+
+    # program profile (v0.3): rate limit, required headers, ineligible vuln types, rules notes
+    if "program" not in db.table_names():
+        db["program"].create({
+            "target_id": str,
+            "rate_limit": float,
+            "headers": str,
+            "excluded_vulns": str,
+            "notes": str,
+        }, pk="target_id")

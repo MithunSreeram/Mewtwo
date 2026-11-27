@@ -1,10 +1,10 @@
-"""httpx client factory with sensible defaults."""
+"""Kept for backwards compatibility: every target client now comes from the scope guard."""
 
 from __future__ import annotations
 
 import httpx
 
-from .. import config
+from .. import guard
 
 
 def make_client(
@@ -14,20 +14,7 @@ def make_client(
     timeout: int | None = None,
     follow_redirects: bool = True,
 ) -> httpx.AsyncClient:
-    base_headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
-        ),
-    }
-    if headers:
-        base_headers.update(headers)
+    """Scope-guarded client (proxy comes from MEWTWO_PROXY; see mewtwo.guard)."""
+    from .. import config
 
-    proxy_url = proxy or config.proxy()
-    return httpx.AsyncClient(
-        headers=base_headers,
-        timeout=httpx.Timeout(timeout or config.timeout()),
-        follow_redirects=follow_redirects,
-        proxy=proxy_url,
-        verify=False,  # Bug bounty: many targets have cert issues
-    )
+    return guard.client(headers=headers, timeout=timeout or config.timeout(), follow_redirects=follow_redirects)

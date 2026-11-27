@@ -285,6 +285,20 @@ mewtwo/
 
 ---
 
+## Safety: the scope guard
+
+Every request Mewtwo sends to a target goes through one scope guard (`mewtwo/guard.py`):
+
+- **Scope:** add rules with `mewtwo scope add '*.example.com' --type in` and `--type out`. Out-of-scope rules always win, and
+  with no in-scope rules nothing is sent. Redirects are checked too. Test a URL with `mewtwo scope check <url>`.
+- **Program rules:** `mewtwo program set --rate 2 --header 'X-Bug-Bounty: <handle>'` (see `mewtwo program show`).
+- **Dry run:** `mewtwo --dry-run hunt run` sends nothing and logs what it would have sent.
+- **Log:** every request (sent, blocked, dry-run) is in `<workspace>/requests.jsonl`; `mewtwo requests` summarises it.
+
+Only test programs you're authorised to test, within their published scope and rules.
+
+---
+
 ## Development
 
 ```bash

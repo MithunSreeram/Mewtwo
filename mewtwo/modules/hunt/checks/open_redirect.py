@@ -7,6 +7,8 @@ from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
 import httpx
 
+from .... import guard
+
 from .base import BaseCheck, FindingDraft
 
 _REDIRECT_PAYLOADS = [
@@ -55,9 +57,7 @@ class OpenRedirectCheck(BaseCheck):
 
                 try:
                     # Don't follow redirects — capture the redirect target
-                    async with httpx.AsyncClient(
-                        timeout=10, follow_redirects=False, verify=False
-                    ) as no_follow:
+                    async with guard.client(timeout=10, follow_redirects=False) as no_follow:
                         resp = await no_follow.get(test_url)
                 except Exception:
                     continue

@@ -54,7 +54,12 @@ def run_recon(domain, only, passive_only, no_ai):
         raise click.UsageError("No root domain for this workspace. Pass it with: mewtwo recon run -d example.com")
 
     scope_rows = list(db["scope"].rows_where("target_id = ? AND scope_type = 'in_scope'", [target.id]))
-    scope_patterns = [r["pattern"] for r in scope_rows] or [f"*.{root_domain}", root_domain]
+    scope_patterns = [r["pattern"] for r in scope_rows]
+    if not scope_patterns:
+        raise click.UsageError(
+            f"No in-scope rules yet, so the scope guard would block everything. Add them first, e.g.:\n"
+            f"  mewtwo scope add '{root_domain}' --type in\n  mewtwo scope add '*.{root_domain}' --type in"
+        )
 
     steps = set(only) if only else None
     info(f"Starting recon for [bold]{target.name}[/bold] ({root_domain})")

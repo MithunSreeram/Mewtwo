@@ -8,6 +8,8 @@ from urllib.parse import urljoin
 
 import httpx
 
+from ... import guard
+
 from ...models.recon import JSSecret
 from ...utils.console import warn
 
@@ -44,8 +46,8 @@ async def analyze_js_file(
 ) -> list[JSSecret]:
     """Download and analyze a JS file for secrets and endpoints."""
     try:
-        async with httpx.AsyncClient(timeout=20, verify=False) as client:
-            resp = await client.get(js_url, headers={"User-Agent": "Mozilla/5.0"})
+        async with guard.client(timeout=20) as client:
+            resp = await client.get(js_url)
             if resp.status_code != 200:
                 return []
             content = resp.text
@@ -103,8 +105,8 @@ async def find_js_files(base_url: str, html: str) -> list[str]:
 async def analyze_page_js(target_id: str, page_url: str) -> list[JSSecret]:
     """Fetch a page, find all JS files, analyze each one."""
     try:
-        async with httpx.AsyncClient(timeout=15, verify=False) as client:
-            resp = await client.get(page_url, headers={"User-Agent": "Mozilla/5.0"})
+        async with guard.client(timeout=15) as client:
+            resp = await client.get(page_url)
             html = resp.text
     except Exception:
         return []

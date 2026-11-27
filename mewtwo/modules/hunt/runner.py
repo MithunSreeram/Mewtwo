@@ -62,12 +62,9 @@ async def run_hunt(
 
     all_findings: list[Finding] = []
 
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(15.0),
-        follow_redirects=True,
-        verify=False,
-        headers={"User-Agent": "Mozilla/5.0"},
-    ) as http:
+    from ... import guard
+
+    async with guard.client(timeout=15.0) as http:
         for vector_row in unchecked:
             vector = AttackVector(
                 id=vector_row["id"],

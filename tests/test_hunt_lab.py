@@ -10,6 +10,7 @@ from mewtwo import config
 def hunted(cli, mewtwo_home, lab):
     cli("init", "Local Lab", "--domain", lab)
     cli("scope", "add", "127.0.0.1", "--type", "in")
+    cli("program", "set", "--rate", "500")  # the lab can take it; real programs set their own limit
     assert cli("recon", "crawl", f"http://{lab}").exit_code == 0
     assert cli("surface", "map", "--no-ai").exit_code == 0
     r = cli("hunt", "run", "--no-ai")

@@ -12,7 +12,7 @@ import httpx
 
 from ...models.recon import DiscoveredURL
 from ...utils.console import console, warn
-from ...utils.validators import in_scope
+from ... import guard
 
 
 _SKIP_EXTENSIONS = {
@@ -47,10 +47,8 @@ async def crawl(
     async def fetch(url: str, current_depth: int) -> list[tuple[str, int]]:
         async with sem:
             try:
-                async with httpx.AsyncClient(
-                    timeout=10, follow_redirects=True, verify=False
-                ) as client:
-                    resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+                async with guard.client(timeout=10) as client:
+                    resp = await client.get(url)
             except Exception:
                 return []
 
@@ -83,8 +81,8 @@ async def crawl(
                 abs_url = _normalize(urljoin(url, href))
                 if not abs_url or abs_url in visited:
                     continue
-                if scope_patterns and not in_scope(abs_url, scope_patterns):
-                    continue
+                if not guard.policy().scope.allows(abs_url):
+                    continue  # don't even queue it; the guard would block it anyway
                 if _skip_url(abs_url):
                     continue
                 next_urls.append((abs_url, current_depth + 1))

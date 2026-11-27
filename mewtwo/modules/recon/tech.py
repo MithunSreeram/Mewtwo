@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from ... import guard
+
 from ...models.recon import Technology
 from ...utils.console import warn
 
@@ -56,8 +58,8 @@ async def fingerprint_url(target_id: str, url: str) -> list[Technology]:
     host = urlparse(url).netloc
 
     try:
-        async with httpx.AsyncClient(timeout=15, follow_redirects=True, verify=False) as client:
-            resp = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+        async with guard.client(timeout=15) as client:
+            resp = await client.get(url)
     except Exception as e:
         warn(f"Tech fingerprint failed for {url}: {e}")
         return []

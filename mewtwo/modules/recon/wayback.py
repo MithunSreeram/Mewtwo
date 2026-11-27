@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from ... import guard
+
 from ...models.recon import DiscoveredURL
 from ...utils.console import console, info, warn
 
@@ -55,7 +57,7 @@ async def fetch_wayback_urls(
     seen: set[str] = set()
 
     try:
-        async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
+        async with guard.passive_client(timeout=60) as client:
             resp = await client.get(_CDX_API, params=params)
             if resp.status_code != 200:
                 warn(f"Wayback CDX returned {resp.status_code}")

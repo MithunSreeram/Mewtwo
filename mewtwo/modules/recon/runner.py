@@ -8,7 +8,7 @@ from pathlib import Path
 from ...db import get_db
 from ...models.target import Target
 from ...storage.recon import ReconRepository
-from ...utils.console import console, info, success
+from ...utils.console import console, info, success, warn
 from .subdomains import run_subdomain_enum
 from .ports import scan_ports
 from .tech import fingerprint_url
@@ -52,7 +52,16 @@ async def run_full_recon(
         alive_subs = repo.subdomains_for(target.id)
         alive_hosts = [s["hostname"] for s in alive_subs if s.get("is_alive")][:10]
         all_ports = []
+        from ... import guard
+
+        scope = guard.policy().scope
         for host in alive_hosts:
+            if not (scope.allows(f"https://{host}/") and scope.allows(f"http://{host}/")):
+                warn(f"Skipping port scan of {host}: not fully in scope")
+                continue
+            if guard.policy().dry_run:
+                info(f"[dry-run] would port-scan {host}")
+                continue
             ports = await scan_ports(target.id, host)
             all_ports.extend(ports)
             for p in ports:

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0 — scope guard (27 Nov 2026)
+### Added
+- `mewtwo/guard.py`: every request to a target goes through one transport that checks scope, applies the program's
+  rate limit and headers, and logs to `<workspace>/requests.jsonl` (sent / blocked / dry-run). Redirects are checked too.
+- Scope rules: `example.com`, `*.example.com`, `example.com:8443`, `example.com/api/*`, `https://example.com`. Out-of-scope
+  rules always win. No in-scope rules = nothing is allowed.
+- `mewtwo --dry-run <command>`: nothing is sent; the log shows what would have been.
+- `mewtwo program set --rate 2 --header 'X-Bug-Bounty: handle' --exclude-vuln ... --notes ...` and `program show`.
+- `mewtwo scope check <url>` (which rule decides) and `mewtwo requests` (request log summary).
+- Passive OSINT sources (crt.sh, HackerTarget, Wayback) use a separate client that can only reach those hosts.
+- Port scans only run on hosts fully in scope, and never in dry-run.
+- Test that fails if any module builds its own httpx client.
+
+### Changed
+- `recon run` refuses to start without in-scope rules (it used to invent `*.domain` on its own).
+
 ## 0.2.0 — it runs (27 Nov 2026)
 First step of the hunter-first redesign (`docs/REDESIGN.md`).
 

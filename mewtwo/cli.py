@@ -18,8 +18,13 @@ from .utils.validators import slugify
 
 @click.group()
 @click.version_option(__version__, prog_name="mewtwo")
-def cli():
+@click.option("--dry-run", is_flag=True, help="Send nothing to the target: log what would be sent instead.")
+def cli(dry_run):
     """Mewtwo — AI-assisted bug bounty toolkit.
+
+    Every request goes through the scope guard: out-of-scope rules always win,
+    the program's rate limit and headers are applied, and each request is logged
+    to <workspace>/requests.jsonl. Use --dry-run to see what would be sent.
 
     \b
     Workflow:
@@ -30,6 +35,9 @@ def cli():
       mewtwo findings list     Review findings
       mewtwo report generate   Generate report
     """
+    from . import guard
+
+    guard.configure(dry_run=dry_run, policy=None)
 
 
 # ---------------------------------------------------------------------------
@@ -222,6 +230,9 @@ def scope_add(pattern, scope_type, notes):
         notes=notes,
     )
     ScopeRepository(db).add(entry)
+    from . import guard
+
+    guard.configure(policy=None)  # reload scope on next request
     success(f"Scope entry added: [{scope_type}] {pattern}")
 
 
@@ -262,6 +273,113 @@ def scope_list():
     t = Table("Pattern", "Type", "Notes")
     for e in entries:
         t.add_row(e["pattern"], e["scope_type"], e.get("notes", ""))
+    console.print(t)
+
+
+@scope_group.command("check")
+@click.argument("url")
+def scope_check(url):
+    """Would the scope guard allow a request to URL? Shows the rule that decided."""
+    from . import guard
+
+    ok, reason = guard.policy().scope.check(url)
+    (success if ok else warn)(f"{'ALLOWED' if ok else 'BLOCKED'}: {url} — {reason}")
+    if not ok:
+        raise SystemExit(1)
+
+
+# ---------------------------------------------------------------------------
+# Program profile (rate limit, headers, rules)
+# ---------------------------------------------------------------------------
+
+@cli.group("program")
+def program_group():
+    """Program rules the scope guard enforces: rate limit, required headers, ineligible vuln types."""
+
+
+def _program_row(db):
+    import json
+
+    targets = list(db["targets"].rows)
+    if not targets:
+        error("No target in workspace.")
+        raise SystemExit(1)
+    tid = targets[0]["id"]
+    rows = list(db["program"].rows_where("target_id = ?", [tid]))
+    row = rows[0] if rows else {"target_id": tid, "rate_limit": None, "headers": "{}", "excluded_vulns": "[]", "notes": ""}
+    row["headers_d"] = json.loads(row.get("headers") or "{}")
+    row["excluded_l"] = json.loads(row.get("excluded_vulns") or "[]")
+    return row
+
+
+@program_group.command("set")
+@click.option("--rate", type=float, help="Max requests per second (program rule).")
+@click.option("--header", "headers", multiple=True, help="Required header, e.g. 'X-Bug-Bounty: myhandle'. Repeatable.")
+@click.option("--exclude-vuln", "excluded", multiple=True, help="Vuln class the program won't pay for (e.g. 'Open Redirect'). Repeatable.")
+@click.option("--notes", default=None, help="Program rules to remember (e.g. 'no automated scanning on api.*').")
+def program_set(rate, headers, excluded, notes):
+    """Set program rules for the active workspace."""
+    import json
+
+    from . import guard
+
+    db = get_db(config.db_path())
+    row = _program_row(db)
+    if rate is not None:
+        if rate <= 0:
+            raise click.BadParameter("rate must be > 0")
+        row["rate_limit"] = rate
+    for h in headers:
+        if ":" not in h:
+            raise click.BadParameter(f"header must look like 'Name: value', got {h!r}")
+        k, v = h.split(":", 1)
+        row["headers_d"][k.strip()] = v.strip()
+    if excluded:
+        row["excluded_l"] = sorted(set(row["excluded_l"]) | set(excluded))
+    if notes is not None:
+        row["notes"] = notes
+    db["program"].upsert({
+        "target_id": row["target_id"], "rate_limit": row["rate_limit"],
+        "headers": json.dumps(row["headers_d"]), "excluded_vulns": json.dumps(row["excluded_l"]),
+        "notes": row["notes"],
+    }, pk="target_id")
+    guard.configure(policy=None)
+    success("Program rules saved.")
+
+
+@program_group.command("show")
+def program_show():
+    """Show the program rules and scope the guard enforces."""
+    from . import guard
+
+    db = get_db(config.db_path())
+    row = _program_row(db)
+    pol = guard.policy()
+    console.print(f"[bold]Rate limit:[/bold] {pol.rate:g} req/s" + ("" if row["rate_limit"] else " (default)"))
+    console.print(f"[bold]Headers:[/bold] {row['headers_d'] or '—'}")
+    console.print(f"[bold]Ineligible vulns:[/bold] {', '.join(row['excluded_l']) or '—'}")
+    console.print(f"[bold]Notes:[/bold] {row['notes'] or '—'}")
+    console.print(f"[bold]In scope:[/bold] {', '.join(r.raw for r in pol.scope.allow) or '— (nothing is allowed yet)'}")
+    console.print(f"[bold]Out of scope:[/bold] {', '.join(r.raw for r in pol.scope.deny) or '—'}")
+
+
+@cli.command("requests")
+@click.option("--last", default=20, show_default=True, help="How many recent log lines to show.")
+def requests_cmd(last):
+    """Show the request log: what was sent, blocked, or dry-run."""
+    import json
+    from collections import Counter
+
+    log = config.require_active_workspace() / "requests.jsonl"
+    if not log.exists():
+        info("No requests logged yet.")
+        return
+    lines = [json.loads(l) for l in log.read_text().splitlines() if l.strip()]
+    counts = Counter(l["action"] for l in lines)
+    console.print("  ".join(f"[bold]{k}[/bold]: {v}" for k, v in counts.items()))
+    t = Table("Time", "Action", "Method", "URL", "Status / reason")
+    for l in lines[-last:]:
+        t.add_row(l["ts"][11:19], l["action"], l.get("method", ""), l["url"][:70], str(l.get("status", l.get("reason", ""))))
     console.print(t)
 
 

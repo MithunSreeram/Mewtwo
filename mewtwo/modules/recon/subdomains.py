@@ -9,6 +9,8 @@ from datetime import datetime
 
 import httpx
 
+from ... import guard
+
 from ...models.recon import Subdomain
 from ...utils.console import console, info, warn
 from ...utils.process import run, tool_available
@@ -18,7 +20,7 @@ async def enumerate_passive(domain: str) -> list[str]:
     """Collect subdomains from passive sources. Returns deduplicated hostname list."""
     results: set[str] = set()
 
-    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+    async with guard.passive_client(timeout=30) as client:
         # crt.sh
         try:
             resp = await client.get(
@@ -68,8 +70,8 @@ async def probe_alive(hostname: str) -> tuple[bool, int | None]:
     """HTTP probe to check if subdomain is alive."""
     for scheme in ("https", "http"):
         try:
-            async with httpx.AsyncClient(timeout=8, follow_redirects=True, verify=False) as client:
-                resp = await client.get(f"{scheme}://{hostname}", headers={"User-Agent": "Mozilla/5.0"})
+            async with guard.client(timeout=8) as client:
+                resp = await client.get(f"{scheme}://{hostname}")
                 return True, resp.status_code
         except Exception:
             continue
