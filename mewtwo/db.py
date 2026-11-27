@@ -33,11 +33,15 @@ def _ensure_schema(db: sqlite_utils.Database) -> None:
             "slug": str,
             "platform": str,
             "program_url": str,
+            "root_domain": str,
             "notes": str,
             "created_at": str,
             "updated_at": str,
         }, pk="id")
         db["targets"].create_index(["slug"], unique=True)
+    elif "root_domain" not in db["targets"].columns_dict:
+        # v0.1 databases: the column was never created (init crashed), add it now
+        db["targets"].add_column("root_domain", str)
 
     # scope
     if "scope" not in db.table_names():

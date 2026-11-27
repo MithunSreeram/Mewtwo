@@ -282,3 +282,15 @@ mewtwo/
     ├── findings/           # CVSS calculator + findings CLI
     └── report/             # Report builder + Jinja2 templates
 ```
+
+---
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest -q                     # runs against a local vulnerable lab (127.0.0.1 only)
+python -m tests.lab.app       # start the lab by hand on http://127.0.0.1:8088
+```
+
+Roadmap: see [`docs/REDESIGN.md`](docs/REDESIGN.md). Changes: [`CHANGELOG.md`](CHANGELOG.md).

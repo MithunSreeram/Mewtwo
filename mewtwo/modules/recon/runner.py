@@ -24,6 +24,7 @@ async def run_full_recon(
     steps: set[str] | None = None,
     passive_only: bool = False,
     use_ai: bool = True,
+    domain: str | None = None,
 ) -> dict:
     """Run all recon steps. Returns summary counts dict."""
     if steps is None:
@@ -31,7 +32,8 @@ async def run_full_recon(
 
     db = get_db(db_path)
     repo = ReconRepository(db)
-    domain = target.slug.replace("-", ".")  # Best-effort; callers should pass root domain
+    if not domain:
+        raise ValueError("run_full_recon needs the root domain to recon (never guess it from the workspace name)")
 
     summary = {
         "subdomains": 0, "ports": 0, "technologies": 0, "urls": 0, "js_secrets": 0, "wayback_urls": 0
@@ -78,13 +80,11 @@ async def run_full_recon(
 
     # 4. URL crawling
     if "urls" in steps:
-        seed = f"https://{domain}"
-        urls = await crawl(
-            target.id,
-            seed,
-            depth=3,
-            scope_patterns=scope_patterns,
-        )
+        urls = []
+        for scheme in ("https", "http"):  # fall back to plain http when https isn't served
+            urls = await crawl(target.id, f"{scheme}://{domain}", depth=3, scope_patterns=scope_patterns)
+            if any(u.status_code for u in urls):
+                break
         for u in urls:
             repo.upsert_url(u)
         summary["urls"] = len(urls)
@@ -105,7 +105,11 @@ async def run_full_recon(
         alive_subs = repo.subdomains_for(target.id)
         alive_hosts = [s["hostname"] for s in alive_subs if s.get("is_alive")][:10]
         for host in alive_hosts:
-            secrets = await analyze_page_js(target.id, f"https://{host}")
+            secrets = []
+            for scheme in ("https", "http"):
+                secrets = await analyze_page_js(target.id, f"{scheme}://{host}")
+                if secrets:
+                    break
             for s in secrets:
                 repo.upsert_js_secret(s)
             all_secrets.extend(secrets)

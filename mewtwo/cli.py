@@ -40,7 +40,7 @@ def cli():
 @click.argument("name")
 @click.option("--platform", default="", help="e.g. hackerone, bugcrowd, private")
 @click.option("--program-url", default="")
-@click.option("--domain", "-d", default="", help="Root domain (defaults to slug)")
+@click.option("--domain", "-d", default="", help="Root domain to recon (e.g. example.com)")
 def init_cmd(name, platform, program_url, domain):
     """Create a new workspace and set it as active."""
     from .models.target import Target
@@ -71,18 +71,13 @@ def init_cmd(name, platform, program_url, domain):
     repo = TargetRepository(db)
     repo.upsert(target)
 
-    # Patch: add root_domain column if needed and store
-    try:
-        db["targets"].add_column("root_domain", str, not_null=False)
-    except Exception:
-        pass
-    db["targets"].update(target.id, {"root_domain": domain or slug})
+    db["targets"].update(target.id, {"root_domain": domain})
 
     config.set_active_workspace(slug)
     success(f"Workspace created: [bold]{slug}[/bold]")
     console.print(f"  DB: [dim]{config.db_path(ws)}[/dim]")
     console.print(f"\nNext: [bold]mewtwo scope add '*.<domain>' --type in[/bold]")
-    console.print(f"Then: [bold]mewtwo recon run -d {domain or slug}[/bold]")
+    console.print(f"Then: [bold]mewtwo recon run -d {domain or '<root-domain>'}[/bold]")
 
 
 @cli.command("use")

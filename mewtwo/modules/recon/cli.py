@@ -49,7 +49,9 @@ def run_recon(domain, only, passive_only, no_ai):
         platform=target_row.get("platform", ""),
     )
 
-    root_domain = domain or target_row.get("root_domain") or target.slug
+    root_domain = domain or target_row.get("root_domain")
+    if not root_domain:
+        raise click.UsageError("No root domain for this workspace. Pass it with: mewtwo recon run -d example.com")
 
     scope_rows = list(db["scope"].rows_where("target_id = ? AND scope_type = 'in_scope'", [target.id]))
     scope_patterns = [r["pattern"] for r in scope_rows] or [f"*.{root_domain}", root_domain]
@@ -64,6 +66,7 @@ def run_recon(domain, only, passive_only, no_ai):
         steps=steps,
         passive_only=passive_only,
         use_ai=not no_ai,
+        domain=root_domain,
     ))
 
     console.print("\n[bold]Recon Summary:[/bold]")
