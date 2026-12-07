@@ -61,6 +61,9 @@ async def run_hunt(
             warn(f"AI disabled: {e}")
 
     all_findings: list[Finding] = []
+    # Overlapping vectors (e.g. the same endpoint mapped as both client_side and injection) would otherwise
+    # make the same check hit the same URL+params twice. Run each (check, url, params) combination once.
+    ran: set[tuple[str, str, tuple[str, ...]]] = set()
 
     from ... import guard
 
@@ -89,6 +92,10 @@ async def run_hunt(
             vector_findings: list[Finding] = []
             for check_cls in applicable:
                 check = check_cls()
+                sig = (check.name, vector.url, tuple(sorted(vector.parameters)))
+                if sig in ran:
+                    continue   # already ran this exact check on this URL+params via another vector
+                ran.add(sig)
                 try:
                     drafts = await check.run(vector, http, ai)
                     for draft in drafts:

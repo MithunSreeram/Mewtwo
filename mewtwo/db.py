@@ -279,3 +279,12 @@ def _ensure_schema(db: sqlite_utils.Database) -> None:
             "created_at": str,
             "updated_at": str,
         }, pk="id")
+
+    # Hot path: almost every read filters by target_id. Index the tables that lack one so large
+    # workspaces (thousands of urls / traffic / findings) don't full-scan on every graph build or status.
+    for tbl in ("ports", "technologies", "js_secrets", "attack_vectors", "findings",
+                "authz_results", "scope", "snapshots", "ideas"):
+        if tbl in db.table_names() and "target_id" in db[tbl].columns_dict:
+            db[tbl].create_index(["target_id"], if_not_exists=True)
+    if "repro_runs" in db.table_names():
+        db["repro_runs"].create_index(["finding_id"], if_not_exists=True)

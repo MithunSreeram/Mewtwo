@@ -28,34 +28,41 @@ SEV_SCORE = {"critical": 5, "high": 4, "medium": 3, "low": 2, "informational": 1
 class Graph:
     nodes: dict[str, dict] = field(default_factory=dict)
     edges: list[tuple[str, str, str, dict]] = field(default_factory=list)
+    # Indexes so out()/into()/of_kind() are O(degree)/O(kind) instead of scanning every edge/node.
+    # chains() hits these thousands of times on a real target, so the quadratic version does not scale.
+    _out: dict[str, list[tuple[str, str, dict]]] = field(default_factory=lambda: defaultdict(list))
+    _in: dict[str, list[tuple[str, str, dict]]] = field(default_factory=lambda: defaultdict(list))
+    _by_kind: dict[str, list[dict]] = field(default_factory=lambda: defaultdict(list))
 
     def node(self, nid: str, kind: str, label: str, **props) -> str:
         if nid not in self.nodes:
-            self.nodes[nid] = {"id": nid, "kind": kind, "label": label, **props}
+            node = {"id": nid, "kind": kind, "label": label, **props}
+            self.nodes[nid] = node
+            self._by_kind[kind].append(node)   # stores the dict by reference; later updates are seen here too
         else:
             self.nodes[nid].update({k: v for k, v in props.items() if v not in (None, "", [])})
         return nid
 
     def edge(self, src: str, rel: str, dst: str, **props) -> None:
         self.edges.append((src, rel, dst, props))
+        self._out[src].append((rel, dst, props))
+        self._in[dst].append((rel, src, props))
 
     def out(self, nid: str, rel: str | None = None) -> list[tuple[str, str, dict]]:
-        return [(r, d, p) for s, r, d, p in self.edges if s == nid and (rel is None or r == rel)]
+        return [e for e in self._out.get(nid, ()) if rel is None or e[0] == rel]
 
     def into(self, nid: str, rel: str | None = None) -> list[tuple[str, str, dict]]:
-        return [(r, s, p) for s, r, d, p in self.edges if d == nid and (rel is None or r == rel)]
+        return [e for e in self._in.get(nid, ()) if rel is None or e[0] == rel]
 
     def of_kind(self, kind: str) -> list[dict]:
-        return [n for n in self.nodes.values() if n["kind"] == kind]
+        return self._by_kind.get(kind, [])
 
     def stats(self) -> dict:
-        kinds: dict[str, int] = defaultdict(int)
-        for n in self.nodes.values():
-            kinds[n["kind"]] += 1
+        kinds = {k: len(v) for k, v in self._by_kind.items() if v}
         rels: dict[str, int] = defaultdict(int)
         for _, r, _, _ in self.edges:
             rels[r] += 1
-        return {"nodes": dict(kinds), "edges": dict(rels)}
+        return {"nodes": kinds, "edges": dict(rels)}
 
 
 def _rows(db, table: str, target_id: str) -> list[dict]:
@@ -77,9 +84,12 @@ def build(db, target_id: str) -> Graph:
     target = next((dict(r) for r in db["targets"].rows_where("id = ?", [target_id])), {"name": target_id})
     root = g.node("target", "target", target.get("name") or "target", root_domain=target.get("root_domain") or "")
 
+    linked_hosts: set[str] = set()
+
     def host(h: str, **props) -> str:
         nid = g.node(f"host:{h}", "host", h, **props)
-        if not any(d == nid for _, d, _ in g.out(root, "HAS_HOST")):
+        if nid not in linked_hosts:
+            linked_hosts.add(nid)
             g.edge(root, "HAS_HOST", nid)
         return nid
 

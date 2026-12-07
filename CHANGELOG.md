@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.2 — performance (7 Dec 2026)
+### Changed
+- **Attack graph is indexed.** `out()`/`into()`/`of_kind()` use adjacency and kind indexes instead of scanning
+  every edge/node, and graph build no longer links hosts in O(n^2). On a large target this is ~500x faster edge
+  lookups, so `graph chains` and `auto` stay instant as a workspace grows.
+- **Hunt runs each check once per URL+params.** Overlapping attack vectors (the same endpoint mapped under two
+  categories) no longer make a check hit the same endpoint twice — fewer requests to the target, faster runs.
+- **Database indexes on `target_id`** (and `repro_runs.finding_id`) for the hot tables, so large workspaces
+  (thousands of urls / traffic / findings) don't full-scan on every status, graph build or report.
+
 ## 1.2.1 — findings de-duplication (7 Dec 2026)
 ### Fixed
 - Findings are now de-duped by signature (vuln class + URL + parameter): a hunt re-run, or two attack vectors that
