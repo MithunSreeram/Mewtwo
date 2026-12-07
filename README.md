@@ -1,6 +1,53 @@
-# Mewtwo
+<h1 align="center">Mewtwo</h1>
 
-Mewtwo is a personal AI-assisted toolkit that acts as my sidekick throughout the entire bug bounty workflow — from recon to report. It bridges a purple team offensive mindset with BB-specific methodology: thinks like an attacker to surface the attack surface, documents like a defender to produce clean, professional reports.
+<p align="center"><b>A scope-guarded bug bounty sidekick.</b><br>
+Maps your target as an attack graph, replays your traffic as other accounts to catch IDOR / broken access control,
+and tells you what to test next. You stay in control: it never sends a request outside scope and never submits for you.</p>
+
+<p align="center">
+  <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-b388ff">
+  <img alt="tests" src="https://github.com/MithunSreeram/Mewtwo/actions/workflows/tests.yml/badge.svg">
+  <img alt="version" src="https://img.shields.io/badge/version-1.2.0-ff4fd8">
+</p>
+
+<p align="center"><img src="docs/assets/demo.gif" alt="Mewtwo finding that bob can read alice's orders" width="900"></p>
+
+<p align="center"><sub>Real run against the bundled vulnerable lab: import alice's browsing, replay it as bob,
+and the attack graph ranks <i>"bob reads alice's data on GET /api/orders"</i> first.</sub></p>
+
+## Why Mewtwo
+
+Most tools are scanners: they spray payloads and hand you noise. Mewtwo is built around how hunters actually find
+paid bugs, and around not getting banned from programs while doing it.
+
+| | Mewtwo |
+|---|---|
+| **Autonomous mode** | `mewtwo auto` plans and drives the phases itself — recon → surface → authz → hunt → ranked chains — inside the scope guard, with three safety levels (`observe`/`safe`/`active`), a request/time budget, and a checkpoint before anything that sends traffic. It never submits. |
+| **Authorization matrix** | Import your own HAR / Burp traffic, add test accounts, `mewtwo authz run` replays every request as each identity and flags identical responses. Access-control bugs are where the money is. |
+| **Attack graph** | Hosts, endpoints, params, identities, leaked-key *types*, findings and ideas in one graph. `mewtwo graph chains` ranks chains like *XSS → act as the victim*, *SSRF → internal ports*, *same IDOR pattern elsewhere*. Export to Neo4j or Graphviz. |
+| **Scope guard** | Every request goes through one guard: out-of-scope always wins, program rate limits and headers applied, every request logged, `--dry-run` everywhere. |
+| **Recon that diffs** | `mewtwo recon diff` shows what is new since your last run: new hosts, endpoints and params are where fresh bugs live. |
+| **Report studio** | Reproduce twice through the guard, pre-submit checklist, HackerOne / Bugcrowd draft with a curl repro. No auto-submit, ever. |
+
+**How it compares:** Burp is where you work by hand, nuclei runs templates at scale, autonomous agents try to hack on
+their own. Mewtwo sits next to you: it remembers everything about the target and points at the next thing worth your time.
+
+### Works with or without an AI key
+
+The whole toolkit — recon, app model, authorization matrix, scope guard, attack graph, report studio — runs with **no
+API key at all**. The attack graph's chain ranking is rule-based. Add an Anthropic key and you unlock the AI extras:
+`mewtwo ideas suggest` and AI narration/re-ranking inside `mewtwo auto`. No key? `auto` still runs, rule-based — the AI
+agent is a trial add-on, the hunting tool is never gated behind a subscription.
+
+## Quickstart (2 minutes, local lab, no target needed)
+
+```bash
+git clone https://github.com/MithunSreeram/Mewtwo.git && cd Mewtwo
+pip install -e ".[dev]"
+pytest -q            # all tests run against a vulnerable lab on 127.0.0.1
+mewtwo               # start screen
+mewtwo auto --help   # autonomous mode (runs rule-based even without an AI key)
+```
 
 ---
 
@@ -49,6 +96,7 @@ mewtwo recon diff         →  What's new since the last run
 mewtwo ideas suggest      →  AI analyst: ranked hypotheses from stored data
 mewtwo graph chains       →  Attack graph: ranked chains (BOLA, leaked keys, XSS/SSRF pivots)
 mewtwo graph export       →  Neo4j (cypher) / Graphviz (dot) / JSON, secret values never included
+mewtwo auto               →  Autonomous: plan + drive phases inside the guard (observe/safe/active)
 mewtwo findings reproduce →  Replay saved evidence through the scope guard
 mewtwo report draft       →  Platform-style draft with curl repro
 mewtwo report submit      →  Checklist gate, then YOU paste it (no auto-submit)

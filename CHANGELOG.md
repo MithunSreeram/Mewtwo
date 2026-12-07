@@ -1,6 +1,18 @@
 # Changelog
 
-## 1.1.0 — attack graph + start screen (7 Dec 2026, unreleased)
+## 1.2.0 — autonomous mode (7 Dec 2026)
+### Added
+- `mewtwo auto`: an agent that plans and drives Mewtwo's own phases (recon → surface → authz → hunt), re-planning
+  after each one from the attack graph, then ranks the chains worth testing by hand.
+  - **Three levels:** `--level observe` (no traffic, plan only), `safe` (GET-only through the guard), `active`
+    (payload checks too). It never replays write methods (POST/PUT/DELETE) on its own and never submits.
+  - **Budget:** `--max-requests`, `--max-time`, `--max-actions` (trial defaults: 60 / 180s / 12).
+  - **Checkpoints:** asks before every phase that sends traffic, unless `--yes`.
+  - **Graceful without AI:** the planner is rule-based, so `auto` runs with no API key — you only lose AI
+    narration/re-ranking. The AI agent is a trial add-on, the core hunting tool is not gated.
+- Every request still goes through `mewtwo.guard`: scope, rate limit and the request log all apply in auto mode.
+
+## 1.1.0 — attack graph + start screen (7 Dec 2026)
 ### Added
 - `mewtwo graph`: attack graph built on demand from the workspace (hosts, ports, tech, endpoints, params, leaked-secret
   *types*, identities and their authz verdicts, findings, ideas). Sends no traffic; secret values never enter it.

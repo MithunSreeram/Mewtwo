@@ -31,7 +31,7 @@ TITLE = [
     "╚═╝     ╚═╝╚══════╝ ╚══╝╚══╝    ╚═╝    ╚══╝╚══╝  ╚═════╝ ",
 ]
 
-PHASES = ["Mewtwo", "Recon", "Surface", "Hunt", "Authz", "Graph", "Ideas", "Report"]
+PHASES = ["Mewtwo", "Recon", "Surface", "Hunt", "Authz", "Graph", "Auto", "Report"]
 
 _START, _END = (0xB3, 0x88, 0xFF), (0xFF, 0x4F, 0xD8)   # lavender -> psychic pink
 _SHADOW = "#5b2a86"
@@ -77,6 +77,9 @@ def _status() -> Text:
         scope_n = db["scope"].count_where("target_id = ?", [t["id"]])
         out.append("Workspace ", style="white").append(t["name"], style="bold #d46cff")
         out.append(f"  scope guard: {scope_n} rule(s)", style="green" if scope_n else "yellow")
+        out.append("  ·  autonomous ", style="white")
+        out.append("AI ready" if config.anthropic_api_key() else "rule-based (no AI key)",
+                    style="green" if config.anthropic_api_key() else "yellow")
     except Exception:
         out = Text("○ ", style="yellow").append("No active workspace", style="white")
         out.append("  →  mewtwo init <target>", style="dim")

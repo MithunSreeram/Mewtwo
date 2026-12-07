@@ -410,6 +410,7 @@ from .modules.app.cli import app_group
 from .modules.authz.cli import authz_group
 from .modules.ideas.cli import ideas_group
 from .modules.graph.cli import graph_group
+from .modules.auto.cli import auto_cmd
 
 cli.add_command(recon_group)
 cli.add_command(surface_group)
@@ -421,6 +422,7 @@ cli.add_command(app_group)
 cli.add_command(authz_group)
 cli.add_command(ideas_group)
 cli.add_command(graph_group)
+cli.add_command(auto_cmd)
 
 
 @cli.command("export")
