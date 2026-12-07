@@ -170,11 +170,11 @@ def status_cmd():
     tid = target["id"]
 
     # Counts
-    def count(table: str, where: str = "", params: list = []) -> int:
+    def count(table: str, where: str = "", params: list | None = None) -> int:
         if table not in db.table_names():
             return 0
         if where:
-            return db[table].count_where(where, params)
+            return db[table].count_where(where, params or [])
         return db[table].count
 
     subs_total = count("subdomains", "target_id = ?", [tid])
