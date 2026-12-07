@@ -31,7 +31,7 @@ TITLE = [
     "╚═╝     ╚═╝╚══════╝ ╚══╝╚══╝    ╚═╝    ╚══╝╚══╝  ╚═════╝ ",
 ]
 
-PHASES = ["Mewtwo", "Recon", "Surface", "Hunt", "Authz", "Ideas", "Report"]
+PHASES = ["Mewtwo", "Recon", "Surface", "Hunt", "Authz", "Graph", "Ideas", "Report"]
 
 _START, _END = (0xB3, 0x88, 0xFF), (0xFF, 0x4F, 0xD8)   # lavender -> psychic pink
 _SHADOW = "#5b2a86"
