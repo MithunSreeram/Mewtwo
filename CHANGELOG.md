@@ -8,7 +8,6 @@
   (BOLA), leaked keys on hosts with endpoints, XSS → logged-in endpoints, SSRF → internal ports, IDOR pattern repeats,
   unvisited JS routes with object IDs, versioned non-web services.
 - `mewtwo graph show QUERY` (neighbours) and `mewtwo graph export --format json|cypher|dot` (Neo4j / Graphviz).
-- The AI analyst (`ideas suggest`) now also sees the top attack chains.
 - Start screen when `mewtwo` runs with no command (also `mewtwo banner`).
 
 ## 1.0.0 — report studio (27 Nov 2026)

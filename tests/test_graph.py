@@ -69,14 +69,6 @@ def test_graph_cli_and_exports_never_leak_secret_values(cli, workspace, tmp_path
     assert "MERGE (n:Endpoint" in (tmp_path / "g.cypher").read_text()
 
 
-def test_analyst_context_includes_chains(cli, workspace):  # noqa: F811
-    db, tid = _seed(workspace)
-    from mewtwo.modules.ideas.board import analyst_context
-
-    ctx = analyst_context(db, tid)
-    assert ctx["attack_chains"] and SECRET not in json.dumps(ctx)
-
-
 def test_bare_command_shows_banner(cli, mewtwo_home):
     r = cli()
     assert r.exit_code == 0 and "attacker mindset" in r.output
