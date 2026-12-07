@@ -93,7 +93,16 @@ def anthropic_api_key() -> str | None:
 
 
 def model() -> str:
+    """Judgment-tier model: ideas, report summary, recon/surface analysis, attack chains."""
     return os.environ.get("MEWTWO_MODEL", "claude-opus-5-5")
+
+
+def fast_model() -> str:
+    """Bulk-tier model for high-volume mechanical calls (hunt triage, finding enrichment).
+
+    Defaults to Haiku — much cheaper than the judgment model with no quality loss on these
+    tasks. Set MEWTWO_FAST_MODEL to the judgment model to disable the cascade."""
+    return os.environ.get("MEWTWO_FAST_MODEL", "claude-haiku-5-5")
 
 
 def proxy() -> str | None:

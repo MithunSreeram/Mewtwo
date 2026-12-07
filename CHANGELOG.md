@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0 — AI cost cascade + usage accounting (7 Dec 2026)
+### Added
+- **Two-tier AI model cascade.** Judgment work (ideas, report summary, recon/surface analysis, attack
+  chains, payloads) runs on the strong model (`MEWTWO_MODEL`, default `claude-opus-5-5`); high-volume
+  mechanical calls (hunt triage, finding enrichment) run on a cheaper bulk model (`MEWTWO_FAST_MODEL`,
+  default `claude-haiku-5-5`) — much cheaper on those calls with no quality loss. Set
+  `MEWTWO_FAST_MODEL` equal to `MEWTWO_MODEL` to disable the cascade.
+- **Token usage + cost accounting.** Every API call is logged (one JSON line per call) to the
+  workspace's `ai_usage.jsonl` with model, tokens and an estimated cost. `mewtwo ai usage` totals it
+  by model and by task and shows the estimated spend. Logging never breaks a hunt (best-effort).
+- Reminder surfaced in `ai usage`: the core toolkit runs with **no API key**; AI is an optional add-on.
+
 ## 1.2.2 — performance (7 Dec 2026)
 ### Changed
 - **Attack graph is indexed.** `out()`/`into()`/`of_kind()` use adjacency and kind indexes instead of scanning

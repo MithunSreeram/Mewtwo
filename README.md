@@ -39,6 +39,11 @@ API key at all**. The attack graph's chain ranking is rule-based. Add an Anthrop
 `mewtwo ideas suggest` and AI narration/re-ranking inside `mewtwo auto`. No key? `auto` still runs, rule-based — the AI
 agent is a trial add-on, the hunting tool is never gated behind a subscription.
 
+When you do use a key, Mewtwo runs a **cost cascade**: reasoning work (ideas, report summary, recon/surface analysis)
+uses a strong model (`MEWTWO_MODEL`, default `claude-opus-5-5`), while bulk mechanical calls (hunt triage, finding
+enrichment) use a cheap model (`MEWTWO_FAST_MODEL`, default `claude-haiku-5-5`). Every call's tokens and estimated cost
+are logged per workspace — run **`mewtwo ai usage`** to see exactly what you've spent.
+
 ## Quickstart (2 minutes, local lab, no target needed)
 
 ```bash
@@ -315,7 +320,9 @@ mewtwo ai ask "What attack chains could link these findings?" --stream
 
 | Variable | Description |
 |----------|-------------|
-| `ANTHROPIC_API_KEY` | Required for all AI features |
+| `ANTHROPIC_API_KEY` | Required for all AI features (the core toolkit runs without it) |
+| `MEWTWO_MODEL` | Judgment-tier model: ideas, report summary, analysis (default: `claude-opus-5-5`) |
+| `MEWTWO_FAST_MODEL` | Bulk-tier model: hunt triage, enrichment (default: `claude-haiku-5-5`; set equal to `MEWTWO_MODEL` to disable the cascade) |
 | `MEWTWO_HOME` | Override workspace directory (default: `~/.mewtwo`) |
 
 ---

@@ -10,12 +10,19 @@ import anthropic
 
 from ... import config
 from ...utils.console import console
+from . import usage as _usage
 
 
 class AIClient:
-    """Thin wrapper around anthropic.Anthropic with workspace-context injection."""
+    """Thin wrapper around anthropic.Anthropic with workspace-context injection.
 
-    def __init__(self, api_key: str | None = None, model: str | None = None):
+    Two model tiers (a cost cascade): ``self.model`` is the judgment-tier model used for work
+    that needs reasoning (ideas, report summary, recon/surface analysis, attack chains), and
+    ``self.fast_model`` is a cheaper bulk-tier model for high-volume mechanical calls (hunt
+    triage, finding enrichment). Every call's token usage is logged to the active workspace."""
+
+    def __init__(self, api_key: str | None = None, model: str | None = None,
+                 fast_model: str | None = None):
         key = api_key or config.anthropic_api_key()
         if not key:
             raise RuntimeError(
@@ -23,6 +30,10 @@ class AIClient:
             )
         self.client = anthropic.Anthropic(api_key=key)
         self.model = model or config.model()
+        self.fast_model = fast_model or config.fast_model()
+
+    def _log_usage(self, task: str, model: str, usage) -> None:
+        _usage.record(config.active_workspace(), task, model, usage)
 
     # ------------------------------------------------------------------
     # Core completion
@@ -34,10 +45,13 @@ class AIClient:
         messages: list[dict],
         tools: list[dict] | None = None,
         max_tokens: int = 4096,
+        model: str | None = None,
+        task: str = "complete",
     ) -> str:
         """Non-streaming completion. Returns text content."""
+        model = model or self.model
         kwargs: dict[str, Any] = dict(
-            model=self.model,
+            model=model,
             max_tokens=max_tokens,
             system=system,
             messages=messages,
@@ -45,6 +59,7 @@ class AIClient:
         if tools:
             kwargs["tools"] = tools
         response = self.client.messages.create(**kwargs)
+        self._log_usage(task, model, getattr(response, "usage", None))
         # Handle both text and tool_use blocks
         for block in response.content:
             if block.type == "text":
@@ -58,15 +73,22 @@ class AIClient:
         system: str,
         messages: list[dict],
         max_tokens: int = 4096,
+        model: str | None = None,
+        task: str = "stream",
     ) -> Iterator[str]:
         """Streaming completion — yields text deltas."""
+        model = model or self.model
         with self.client.messages.stream(
-            model=self.model,
+            model=model,
             max_tokens=max_tokens,
             system=system,
             messages=messages,
         ) as stream:
             yield from stream.text_stream
+            try:
+                self._log_usage(task, model, stream.get_final_message().usage)
+            except Exception:
+                pass
 
     def complete_with_tool(
         self,
@@ -74,14 +96,17 @@ class AIClient:
         messages: list[dict],
         tool: dict,
         max_tokens: int = 4096,
+        model: str | None = None,
+        task: str = "tool",
     ) -> dict:
         """Ask for exactly one call of `tool` and return its input as a dict ({} on refusal or no call).
 
         Current models reject a forced tool_choice, so the tool is offered with tool_choice=auto and the system
         prompt names it. Server-side refusal fallbacks are on: if the model declines, the API retries the same
         request on a fallback model inside the same call."""
+        model = model or self.model
         response = self.client.beta.messages.create(
-            model=self.model,
+            model=model,
             max_tokens=max_tokens,
             system=f"{system}\n\nAnswer only by calling the `{tool['name']}` tool exactly once.",
             messages=messages,
@@ -90,6 +115,7 @@ class AIClient:
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         )
+        self._log_usage(task, model, getattr(response, "usage", None))
         if response.stop_reason == "refusal":
             return {}
         for block in response.content:
@@ -144,6 +170,7 @@ class AIClient:
             system=system,
             messages=[{"role": "user", "content": user_msg}],
             tool=ATTACK_VECTORS_TOOL,
+            task="recon_analysis",
         )
 
     def expand_attack_surface(
@@ -162,6 +189,7 @@ class AIClient:
             system=system,
             messages=[{"role": "user", "content": user_msg}],
             tool=ATTACK_VECTORS_TOOL,
+            task="surface_expansion",
         )
 
     def triage_finding(
@@ -181,6 +209,8 @@ class AIClient:
             system=system,
             messages=[{"role": "user", "content": user_msg}],
             tool=TRIAGE_TOOL,
+            model=self.fast_model,
+            task="hunt_triage",
         )
 
     def suggest_ideas(self, context: dict, max_ideas: int = 10) -> dict:
@@ -198,7 +228,9 @@ class AIClient:
             "Never suggest attacking hosts that are not in the endpoint list, denial of service, or social engineering."
         )
         user = f"Stored data for this target (JSON):\n{_json.dumps(context, indent=1)[:60000]}\n\nGive up to {max_ideas} ideas."
-        return self.complete_with_tool(system=system, messages=[{"role": "user", "content": user}], tool=IDEAS_TOOL)
+        return self.complete_with_tool(
+            system=system, messages=[{"role": "user", "content": user}], tool=IDEAS_TOOL, task="ideas"
+        )
 
     def generate_payloads(
         self,
@@ -212,7 +244,7 @@ class AIClient:
 
         system = payload_system()
         user_msg = payload_user(vuln_class, url, parameter, tech_stack)
-        result = self.complete(system=system, messages=[{"role": "user", "content": user_msg}])
+        result = self.complete(system=system, messages=[{"role": "user", "content": user_msg}], task="payloads")
         # Extract payloads from numbered/bulleted list
         lines = [l.strip().lstrip("•-*123456789.) ") for l in result.splitlines() if l.strip()]
         return [l for l in lines if l and not l.lower().startswith(("here", "payload", "these"))]
@@ -229,6 +261,8 @@ class AIClient:
             messages=[{"role": "user", "content": user_msg}],
             tool=ENRICHMENT_TOOL,
             max_tokens=8096,
+            model=self.fast_model,
+            task="finding_enrich",
         )
 
     def write_executive_summary(self, target_name: str, findings: list[dict]) -> str:
@@ -241,6 +275,7 @@ class AIClient:
             system=system,
             messages=[{"role": "user", "content": user_msg}],
             max_tokens=2048,
+            task="report_summary",
         )
 
     def analyze_attack_chains(
@@ -259,6 +294,7 @@ class AIClient:
             messages=[{"role": "user", "content": user_msg}],
             tool=ATTACK_CHAIN_TOOL,
             max_tokens=8096,
+            task="attack_chains",
         )
 
     def generate_personalised_payloads(
@@ -281,6 +317,7 @@ class AIClient:
             system=system,
             messages=[{"role": "user", "content": user_msg}],
             tool=PERSONALISED_PAYLOAD_TOOL,
+            task="payloads",
         )
         return result.get("payloads", [])
 
@@ -291,5 +328,5 @@ class AIClient:
         system = ask_system(context)
         msgs = [{"role": "user", "content": question}]
         if stream:
-            return self.stream(system=system, messages=msgs)
-        return self.complete(system=system, messages=msgs)
+            return self.stream(system=system, messages=msgs, task="ask")
+        return self.complete(system=system, messages=msgs, task="ask")

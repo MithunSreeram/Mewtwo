@@ -251,3 +251,57 @@ def payloads_cmd(vuln_class, url, param):
             p.get("rationale", ""),
         )
     console.print(t)
+
+
+@ai_group.command("usage")
+def usage_cmd():
+    """Show AI token usage and estimated cost for the current workspace."""
+    from rich.table import Table
+
+    from ...config import active_workspace
+    from ...utils.console import info
+    from . import usage as usage_mod
+
+    ws = active_workspace()
+    if ws is None:
+        error("No active workspace. Run [bold]mewtwo init <target>[/bold] first.")
+        raise SystemExit(1)
+
+    console.print(
+        f"[dim]Model cascade:[/dim] judgment=[bold]{config.model()}[/bold]  "
+        f"bulk=[bold]{config.fast_model()}[/bold]  "
+        f"[dim](set MEWTWO_MODEL / MEWTWO_FAST_MODEL to change)[/dim]\n"
+    )
+
+    data = usage_mod.summarize(ws)
+    overall = data["overall"]
+    if overall["calls"] == 0:
+        info("No AI calls recorded yet for this workspace. The core tool runs without any API key; "
+             "AI features (ideas / triage / enrich / report summary) log here once used.")
+        return
+
+    def row(name: str, b: dict) -> tuple[str, ...]:
+        return (
+            name,
+            str(b.get("calls", 0)),
+            f"{b.get('input_tokens', 0):,}",
+            f"{b.get('output_tokens', 0):,}",
+            f"${b.get('cost_usd', 0.0):.4f}",
+        )
+
+    by_model = Table("Model", "Calls", "Input tok", "Output tok", "Est. cost", title="By model")
+    for name, b in sorted(data["by_model"].items(), key=lambda kv: -kv[1].get("cost_usd", 0)):
+        by_model.add_row(*row(name, b))
+    console.print(by_model)
+
+    by_task = Table("Task", "Calls", "Input tok", "Output tok", "Est. cost", title="By task")
+    for name, b in sorted(data["by_task"].items(), key=lambda kv: -kv[1].get("cost_usd", 0)):
+        by_task.add_row(*row(name, b))
+    console.print(by_task)
+
+    console.print(
+        f"\n[bold]Total:[/bold] {overall['calls']} calls, "
+        f"{overall['input_tokens']:,} in / {overall['output_tokens']:,} out, "
+        f"[bold green]~${overall['cost_usd']:.4f}[/bold green] "
+        f"[dim](estimate — see your Anthropic console for the bill)[/dim]"
+    )
