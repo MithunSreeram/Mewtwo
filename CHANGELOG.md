@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 — findings de-duplication (7 Dec 2026)
+### Fixed
+- Findings are now de-duped by signature (vuln class + URL + parameter): a hunt re-run, or two attack vectors that
+  overlap on the same endpoint, no longer create duplicate findings. A re-run never downgrades a status a human
+  already advanced (e.g. a `confirmed` finding stays confirmed).
+
 ## 1.2.0 — autonomous mode (7 Dec 2026)
 ### Added
 - `mewtwo auto`: an agent that plans and drives Mewtwo's own phases (recon → surface → authz → hunt), re-planning

@@ -15,14 +15,31 @@ class FindingRepository(BaseRepository):
     ]
     bool_fields = ["ai_generated"]
 
+    def _existing_signature(self, finding: Finding) -> dict | None:
+        """An open finding of the same class on the same URL+parameter is the same bug, not a new one.
+        De-duping here keeps hunt re-runs and overlapping attack vectors from piling up identical findings."""
+        if "findings" not in self.db.table_names():
+            return None
+        rows = list(self.db["findings"].rows_where(
+            "target_id = ? AND vuln_class = ? AND url = ? AND IFNULL(parameter, '') = IFNULL(?, '')",
+            [finding.target_id, finding.vuln_class, finding.url, finding.parameter]))
+        return rows[0] if rows else None
+
     def upsert(self, finding: Finding) -> None:
+        # Reuse the row of a matching existing finding (by signature), and never downgrade a status a
+        # human already advanced (e.g. a hunt re-run must not flip a 'confirmed' finding back to 'draft').
+        existing = self._existing_signature(finding)
+        fid = existing["id"] if existing else finding.id
+        finding.id = fid   # callers (evidence files, vector links) should see the canonical id
+        status = existing["status"] if existing else finding.status.value
+        discovered = existing["discovered_at"] if existing else _ser(finding.discovered_at)
         self.db["findings"].upsert({
-            "id": finding.id,
+            "id": fid,
             "target_id": finding.target_id,
             "title": finding.title,
             "vuln_class": finding.vuln_class,
             "severity": finding.severity.value,
-            "status": finding.status.value,
+            "status": status,
             "cvss_json": json.dumps(finding.cvss.model_dump() if finding.cvss else None),
             "url": finding.url,
             "parameter": finding.parameter,
@@ -33,7 +50,7 @@ class FindingRepository(BaseRepository):
             "remediation": finding.remediation,
             "references_json": json.dumps(finding.references),
             "ai_generated": int(finding.ai_generated),
-            "discovered_at": _ser(finding.discovered_at),
+            "discovered_at": discovered,
             "updated_at": _ser(finding.updated_at),
             "tags_json": json.dumps(finding.tags),
         }, pk="id")
