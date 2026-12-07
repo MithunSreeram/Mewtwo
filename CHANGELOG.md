@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0 — attack graph + start screen (7 Dec 2026, unreleased)
+### Added
+- `mewtwo graph`: attack graph built on demand from the workspace (hosts, ports, tech, endpoints, params, leaked-secret
+  *types*, identities and their authz verdicts, findings, ideas). Sends no traffic; secret values never enter it.
+- `mewtwo graph chains`: ranked attack-chain candidates with the path and a "how to test" line: cross-identity reads
+  (BOLA), leaked keys on hosts with endpoints, XSS → logged-in endpoints, SSRF → internal ports, IDOR pattern repeats,
+  unvisited JS routes with object IDs, versioned non-web services.
+- `mewtwo graph show QUERY` (neighbours) and `mewtwo graph export --format json|cypher|dot` (Neo4j / Graphviz).
+- The AI analyst (`ideas suggest`) now also sees the top attack chains.
+- Start screen when `mewtwo` runs with no command (also `mewtwo banner`).
+
 ## 1.0.0 — report studio (27 Nov 2026)
 ### Added
 - `mewtwo findings reproduce ID [--times 2]`: replays the saved request through the scope guard and compares it with the

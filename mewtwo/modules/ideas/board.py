@@ -91,6 +91,13 @@ def analyst_context(db, target_id: str, max_endpoints: int = 120) -> dict:
         if prog:
             ctx["program_ineligible_vulns"] = json.loads(prog[0].get("excluded_vulns") or "[]")
             ctx["program_notes"] = prog[0].get("notes") or ""
+    try:
+        from ..graph.build import build, chains
+
+        ctx["attack_chains"] = [{"title": c["title"], "path": c["path"], "why": c["why"]}
+                                for c in chains(build(db, target_id))[:15]]
+    except Exception:  # the graph is a bonus for the analyst, never a blocker
+        pass
     ctx["existing_ideas"] = [f"{r['endpoint']}: {r['hypothesis']} [{r['status']}]" for r in listing(db, target_id)]
     return ctx
 

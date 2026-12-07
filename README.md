@@ -47,6 +47,8 @@ mewtwo app import x.har   →  Import your own browsing (HAR / Burp XML)
 mewtwo authz run          →  Replay as other test accounts (IDOR / BAC matrix)
 mewtwo recon diff         →  What's new since the last run
 mewtwo ideas suggest      →  AI analyst: ranked hypotheses from stored data
+mewtwo graph chains       →  Attack graph: ranked chains (BOLA, leaked keys, XSS/SSRF pivots)
+mewtwo graph export       →  Neo4j (cypher) / Graphviz (dot) / JSON, secret values never included
 mewtwo findings reproduce →  Replay saved evidence through the scope guard
 mewtwo report draft       →  Platform-style draft with curl repro
 mewtwo report submit      →  Checklist gate, then YOU paste it (no auto-submit)
