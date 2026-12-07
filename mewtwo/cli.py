@@ -16,10 +16,11 @@ from .utils.validators import slugify
 # Root group
 # ---------------------------------------------------------------------------
 
-@click.group()
+@click.group(invoke_without_command=True)
 @click.version_option(__version__, prog_name="mewtwo")
 @click.option("--dry-run", is_flag=True, help="Send nothing to the target: log what would be sent instead.")
-def cli(dry_run):
+@click.pass_context
+def cli(ctx, dry_run):
     """Mewtwo — AI-assisted bug bounty toolkit.
 
     Every request goes through the scope guard: out-of-scope rules always win,
@@ -38,6 +39,18 @@ def cli(dry_run):
     from . import guard
 
     guard.configure(dry_run=dry_run, policy=None)
+    if ctx.invoked_subcommand is None:
+        from .banner import render
+
+        render(console, __version__)
+
+
+@cli.command("banner")
+def banner_cmd():
+    """Show the Mewtwo start screen."""
+    from .banner import render
+
+    render(console, __version__)
 
 
 # ---------------------------------------------------------------------------
