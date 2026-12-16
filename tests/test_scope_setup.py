@@ -595,3 +595,15 @@ def test_bad_handles_never_leave_the_machine(c, h1_api):
         headers=W,
     )
     assert r.status_code == 502 and h1_api == []
+
+
+def test_page_has_setup_views(c):
+    """The served page carries the Program tab and the import dialog; the script wires them up."""
+    html = c.get("/").text
+    assert 'data-tab="program"' in html and 'id="imp-modal"' in html
+    assert 'id="imp-token" type="password"' in html
+    js = c.get("/static/app.js").text
+    for name in ("renderProgram", "openImport", "/api/import/preview", "/api/scope/check",
+                 "/api/scope/bulk", "/api/scope/validate"):
+        assert name in js
+    assert "mewtwo program set" not in js   # setup no longer points at the terminal

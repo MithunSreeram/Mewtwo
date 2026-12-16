@@ -35,7 +35,7 @@ function toast(msg, isErr) {
 const STATE = { tab: "overview", cache: {}, job: null };
 const VIEW_TITLES = {
   overview: "Overview", subdomains: "Hosts", urls: "URLs", tech: "Technologies", secrets: "JS secrets",
-  vectors: "Attack surface", findings: "Findings", scope: "Scope", requests: "Requests",
+  vectors: "Attack surface", findings: "Findings", scope: "Scope", program: "Program", requests: "Requests",
 };
 const _SEV_ORDER = { critical: 0, high: 1, medium: 2, low: 3, informational: 4 };
 const bySeverity = (a, b) => (_SEV_ORDER[a.severity] ?? 9) - (_SEV_ORDER[b.severity] ?? 9);
@@ -113,6 +113,7 @@ async function loadTab(tab) {
     if (tab === "vectors") return await renderVectors(panel);
     if (tab === "findings") return await renderFindings(panel);
     if (tab === "scope") return await renderScope(panel);
+    if (tab === "program") return await renderProgram(panel);
     if (tab === "requests") return await renderRequests(panel);
   } catch (e) {
     panel.innerHTML = `<div class="error-line">✗ ${esc(e.message)}</div>`;
@@ -325,44 +326,463 @@ async function renderFindings(panel) {
   draw();
 }
 
-async function renderScope(panel) {
-  const entries = await api("/api/scope");
-  const typeLabel = { in_scope: "in scope", out_of_scope: "out of scope", informational: "info" };
-  const typeCls = { in_scope: "st-accent", out_of_scope: "sev-critical", informational: "sev-informational" };
-  const order = { in_scope: 0, out_of_scope: 1, informational: 2 };
-  entries.sort((a, b) => (order[a.scope_type] ?? 9) - (order[b.scope_type] ?? 9));
-  const rows = entries.map((e) =>
-    `<tr><td class="mono">${esc(e.pattern)}</td><td><span class="tag ${typeCls[e.scope_type] || ""}">${esc(typeLabel[e.scope_type] || e.scope_type)}</span></td>
-     <td class="text-muted">${esc(e.notes || "")}</td><td class="num"><button class="btn btn-ghost btn-sm btn-danger" data-del="${esc(e.pattern)}">remove</button></td></tr>`);
-  panel.innerHTML = `
-    <div class="scope-add">
-      <input class="input grow" id="scope-pattern" placeholder="*.example.com" aria-label="Scope pattern">
-      <select class="input" id="scope-type" aria-label="Scope type">
-        <option value="in">in scope</option>
-        <option value="out">out of scope</option>
-        <option value="info">informational</option>
-      </select>
-      <button class="btn btn-primary" id="scope-add-btn">${icon("plus")}Add rule</button>
-    </div>
-    <p class="view-note">Every recon and hunt request goes through the scope guard. Out-of-scope rules always win, and with no in-scope rule nothing is sent. Changes apply to the next request.</p>
-    ${entries.length ? table(["Pattern", "Type", "Notes", ""], rows) : emptyState("No scope rules yet. Add the program's in-scope domains above.", null, "shield")}`;
+const SCOPE_LABEL = { in_scope: "In scope", out_of_scope: "Out of scope", informational: "Informational" };
+const SCOPE_SHORT = { in_scope: "in", out_of_scope: "out", informational: "info" };
+const SCOPE_CLS = { in_scope: "st-accent", out_of_scope: "sev-critical", informational: "sev-informational" };
+const KIND_LABEL = { domain: "domain", wildcard: "wildcard", ip: "IP", cidr: "IP range", url: "URL path" };
+const jsonBody = (method, obj) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 
-  $("scope-add-btn").addEventListener("click", async () => {
-    const pattern = $("scope-pattern").value.trim();
-    if (!pattern) return toast("Enter a pattern", true);
+// Rough kind for display only; the server decides what a pattern really is.
+function patternKind(p) {
+  if (/^[0-9a-f:.]+\/\d+$/i.test(p)) return "cidr";
+  if (/^https?:\/\//.test(p) || p.includes("/")) return "url";
+  if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(p) || /^\[?[0-9a-f:]+\]?$/i.test(p) && p.includes(":")) return "ip";
+  if (p.startsWith("*")) return "wildcard";
+  return "domain";
+}
+
+// A segmented control built from radio buttons, so it works with the keyboard.
+function seg(name, options, value) {
+  return `<div class="seg" role="radiogroup">${options.map(([v, label]) =>
+    `<label class="seg-opt"><input type="radio" name="${name}" value="${v}"${v === value ? " checked" : ""}><span>${esc(label)}</span></label>`).join("")}</div>`;
+}
+const segValue = (root, name) => (root.querySelector(`input[name="${name}"]:checked`) || {}).value;
+
+function debounce(fn, ms) {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+async function renderScope(panel) {
+  const [entries, st] = await Promise.all([api("/api/scope"), api("/api/status").catch(() => null)]);
+  const root = (st && st.target && st.target.root_domain) || "";
+  const groups = { in_scope: [], out_of_scope: [], informational: [] };
+  entries.forEach((e) => (groups[e.scope_type] || groups.informational).push(e));
+  Object.values(groups).forEach((g) => g.sort((a, b) => a.pattern.localeCompare(b.pattern)));
+
+  const ruleRow = (e) => `
+    <li class="rule" data-id="${esc(e.id)}">
+      <span class="rule-pat mono">${esc(e.pattern)}</span>
+      <span class="tag tag-plain">${esc(KIND_LABEL[patternKind(e.pattern)])}</span>
+      <span class="rule-note text-muted">${esc(e.notes || "")}</span>
+      <span class="rule-acts">
+        <button class="btn btn-ghost btn-sm" data-edit="${esc(e.id)}">Edit</button>
+        <button class="btn btn-ghost btn-sm btn-danger" data-del="${esc(e.pattern)}">Remove</button>
+      </span>
+    </li>`;
+  const group = (key) => groups[key].length ? `
+    <section class="rule-group">
+      <h3 class="rule-head"><span class="tag ${SCOPE_CLS[key]}">${SCOPE_LABEL[key]}</span><span class="text-muted">${groups[key].length}</span></h3>
+      <ul class="rule-list">${groups[key].map(ruleRow).join("")}</ul>
+    </section>` : "";
+
+  const suggest = root ? `
+    <div class="quick-add">
+      <span class="text-muted">Quick start for ${esc(root)}:</span>
+      <button class="btn btn-secondary btn-sm" data-quick="${esc(root)}">${icon("plus")}${esc(root)}</button>
+      <button class="btn btn-secondary btn-sm" data-quick="*.${esc(root)}">${icon("plus")}*.${esc(root)}</button>
+    </div>` : "";
+
+  panel.innerHTML = `
+    <div class="tester">
+      <label class="tester-label" for="scope-test">${icon("crosshair")}Would this URL be allowed?</label>
+      <input class="input mono" id="scope-test" placeholder="https://app.example.com/login" autocomplete="off" spellcheck="false">
+      <div class="tester-out" id="scope-test-out" aria-live="polite"></div>
+    </div>
+
+    <div class="setup-card" id="scope-add-card">
+      <div class="setup-head">
+        <h3>Add a rule</h3>
+        <div class="setup-acts">
+          <button class="btn btn-secondary btn-sm" id="scope-paste-btn" aria-expanded="false">${icon("layers")}Paste a list</button>
+          <button class="btn btn-secondary btn-sm" id="scope-import-btn">${icon("upload")}Import from HackerOne or Bugcrowd</button>
+        </div>
+      </div>
+      <div class="add-row">
+        <div class="add-pat">
+          <input class="input mono" id="scope-pattern" placeholder="*.example.com, 10.0.0.0/24, https://example.com/api" aria-label="Pattern" autocomplete="off" spellcheck="false">
+          <div class="field-msg" id="scope-msg" aria-live="polite"></div>
+        </div>
+        ${seg("scope-type", [["in", "In scope"], ["out", "Out of scope"], ["info", "Info"]], "in")}
+        <input class="input add-note" id="scope-notes" placeholder="Note (optional)" aria-label="Note">
+        <button class="btn btn-primary" id="scope-add-btn" disabled>${icon("plus")}Add</button>
+      </div>
+      <div class="paste-box" id="scope-paste" hidden>
+        <textarea class="input mono" id="scope-paste-text" rows="6" placeholder="One per line, or separated by commas or spaces:&#10;example.com&#10;*.api.example.com&#10;192.0.2.0/24"></textarea>
+        <div class="paste-row">
+          ${seg("paste-type", [["in", "In scope"], ["out", "Out of scope"], ["info", "Info"]], "in")}
+          <button class="btn btn-primary btn-sm" id="scope-paste-add">Add all</button>
+        </div>
+        <div id="scope-paste-out"></div>
+      </div>
+    </div>
+
+    <p class="view-note">Every recon and hunt request goes through these rules. Out-of-scope rules always win, so their order doesn't matter, and with no in-scope rule nothing is sent. Changes apply to the next request.</p>
+    ${entries.length ? group("in_scope") + group("out_of_scope") + group("informational")
+      : `<div class="empty-state">${icon("shield")}<p>No scope rules yet. Add the program's in-scope targets above, paste a list, or import them from the program page.</p>${suggest}</div>`}`;
+
+  const refresh = () => { renderScope(panel); loadGuard(); };
+
+  // live URL tester
+  const runTest = debounce(async () => {
+    const out = $("scope-test-out");
+    const url = $("scope-test").value.trim();
+    if (!url) { out.innerHTML = ""; return; }
     try {
-      await api("/api/scope", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pattern, scope_type: $("scope-type").value }) });
-      toast(`added ${pattern}`); renderScope(panel); loadGuard();
+      const r = await api(`/api/scope/check?url=${encodeURIComponent(url)}`);
+      out.innerHTML = r.allowed
+        ? `<span class="verdict ok">${icon("check")}Allowed</span><span class="text-muted">${esc(r.reason)}</span>`
+        : `<span class="verdict no">${icon("x")}Blocked</span><span class="text-muted">${esc(r.reason)}</span>`;
+    } catch (e) { out.innerHTML = `<span class="text-muted">${esc(e.message)}</span>`; }
+  }, 250);
+  $("scope-test").addEventListener("input", runTest);
+
+  // live pattern validation
+  let lastValid = null;
+  const check = debounce(async () => {
+    const p = $("scope-pattern").value.trim();
+    const msg = $("scope-msg");
+    lastValid = null;
+    $("scope-add-btn").disabled = true;
+    if (!p) { msg.innerHTML = ""; msg.className = "field-msg"; return; }
+    try {
+      const v = await api(`/api/scope/validate?pattern=${encodeURIComponent(p)}`);
+      if (!v.ok) { msg.className = "field-msg bad"; msg.textContent = v.error; return; }
+      if (v.duplicate) {
+        msg.className = "field-msg warn";
+        msg.innerHTML = `<span class="mono">${esc(v.pattern)}</span> is already a ${esc(v.duplicate)} rule. Edit it below instead.`;
+        return;
+      }
+      lastValid = v.pattern;
+      msg.className = "field-msg good";
+      msg.innerHTML = `<span class="tag tag-plain">${esc(KIND_LABEL[v.kind] || v.kind)}</span> saved as <span class="mono">${esc(v.pattern)}</span>`;
+      $("scope-add-btn").disabled = false;
+    } catch (e) { msg.className = "field-msg bad"; msg.textContent = e.message; }
+  }, 200);
+  $("scope-pattern").addEventListener("input", check);
+
+  const addRule = async (pattern, scope_type, notes) => {
+    try {
+      await api("/api/scope", jsonBody("POST", { pattern, scope_type, notes }));
+      toast(`added ${pattern}`); refresh();
+    } catch (e) { toast(e.message, true); }
+  };
+  $("scope-add-btn").addEventListener("click", () => {
+    if (lastValid) addRule(lastValid, segValue(panel, "scope-type"), $("scope-notes").value);
+  });
+  $("scope-pattern").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !$("scope-add-btn").disabled) $("scope-add-btn").click();
+  });
+  panel.querySelectorAll("[data-quick]").forEach((b) => b.addEventListener("click", () => addRule(b.dataset.quick, "in", "")));
+
+  // bulk paste
+  $("scope-paste-btn").addEventListener("click", (e) => {
+    const box = $("scope-paste");
+    box.hidden = !box.hidden;
+    e.currentTarget.setAttribute("aria-expanded", String(!box.hidden));
+    if (!box.hidden) $("scope-paste-text").focus();
+  });
+  $("scope-paste-add").addEventListener("click", async () => {
+    const text = $("scope-paste-text").value;
+    if (!text.trim()) return toast("Paste at least one target", true);
+    try {
+      const r = await api("/api/scope/bulk", jsonBody("POST", { text, scope_type: segValue(panel, "paste-type") }));
+      const skipped = r.skipped.map((s) => `<li><span class="mono">${esc(s.pattern)}</span> <span class="text-muted">${esc(s.reason)}</span></li>`).join("");
+      toast(`added ${r.added.length} rule${r.added.length === 1 ? "" : "s"}`);
+      if (!r.skipped.length) return refresh();
+      await renderScope(panel); loadGuard();
+      $("scope-paste").hidden = false;
+      $("scope-paste-out").innerHTML = `<p class="hint">Added ${r.added.length}. Skipped ${r.skipped.length}:</p><ul class="skip-list">${skipped}</ul>`;
     } catch (e) { toast(e.message, true); }
   });
-  $("scope-pattern").addEventListener("keydown", (e) => { if (e.key === "Enter") $("scope-add-btn").click(); });
+
+  $("scope-import-btn").addEventListener("click", openImport);
+
+  // edit and remove
+  panel.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => {
+    const e = entries.find((x) => String(x.id) === b.dataset.edit);
+    const li = b.closest(".rule");
+    li.classList.add("editing");
+    li.innerHTML = `
+      <input class="input mono rule-pat" value="${esc(e.pattern)}" aria-label="Pattern">
+      ${seg(`edit-${esc(e.id)}`, [["in", "In"], ["out", "Out"], ["info", "Info"]], SCOPE_SHORT[e.scope_type])}
+      <input class="input rule-note" value="${esc(e.notes || "")}" placeholder="Note" aria-label="Note">
+      <span class="rule-acts"><button class="btn btn-primary btn-sm" data-save>Save</button><button class="btn btn-ghost btn-sm" data-cancel>Cancel</button></span>`;
+    li.querySelector("input").focus();
+    li.querySelector("[data-cancel]").addEventListener("click", () => renderScope(panel));
+    li.querySelector("[data-save]").addEventListener("click", async () => {
+      const [pat, note] = li.querySelectorAll("input.input");
+      try {
+        await api(`/api/scope/${encodeURIComponent(e.id)}`, jsonBody("PATCH", {
+          pattern: pat.value.trim(), scope_type: segValue(li, `edit-${e.id}`), notes: note.value,
+        }));
+        toast("rule saved"); refresh();
+      } catch (err) { toast(err.message, true); }
+    });
+  }));
   panel.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
     try {
       await api(`/api/scope?pattern=${encodeURIComponent(b.dataset.del)}`, { method: "DELETE" });
-      toast(`removed ${b.dataset.del}`); renderScope(panel); loadGuard();
+      toast(`removed ${b.dataset.del}`); refresh();
     } catch (e) { toast(e.message, true); }
   }));
+}
+
+// --------------------------------------------------------------- program view (workspace details + request rules)
+async function renderProgram(panel) {
+  const [st, p] = await Promise.all([api("/api/status"), api("/api/program")]);
+  const t = st.target || {};
+  const headerRow = (h) => `
+    <div class="hdr-row">
+      <input class="input mono hdr-name" value="${esc(h.name || "")}" placeholder="X-Bug-Bounty" aria-label="Header name">
+      <input class="input mono hdr-val" value="${esc(h.value || "")}" data-masked="${h.masked ? "1" : ""}"
+        placeholder="${h.masked ? "saved and hidden; type to replace" : "value"}" aria-label="Header value" ${h.masked ? 'type="password" autocomplete="off"' : ""}>
+      <button class="btn btn-ghost btn-icon btn-danger" data-hdr-del aria-label="Remove header">${icon("x")}</button>
+    </div>`;
+  panel.innerHTML = `
+    <div class="prog-grid">
+      <form class="setup-card" id="ws-edit">
+        <div class="setup-head"><h3>Workspace</h3></div>
+        <div class="field"><label for="pe-name">Name</label><input class="input" id="pe-name" value="${esc(t.name || "")}" required></div>
+        <div class="field"><label for="pe-domain">Root domain</label><input class="input mono" id="pe-domain" value="${esc(t.root_domain || "")}" placeholder="example.com"></div>
+        <div class="field"><label for="pe-platform">Platform</label>
+          <select class="input" id="pe-platform">
+            ${[["", "None"], ["hackerone", "HackerOne"], ["bugcrowd", "Bugcrowd"], ["private", "Private"]].map(([v, l]) =>
+              `<option value="${v}"${(t.platform || "") === v ? " selected" : ""}>${l}</option>`).join("")}
+          </select></div>
+        <div class="field"><label for="pe-url">Program URL</label><input class="input mono" id="pe-url" value="${esc(t.program_url || "")}" placeholder="https://hackerone.com/example"></div>
+        <p class="hint">The workspace folder stays <span class="mono">${esc(st.workspace)}</span>, so your data and history keep their place.</p>
+        <div class="dialog-actions"><button class="btn btn-primary" type="submit">Save details</button></div>
+      </form>
+
+      <form class="setup-card" id="prog-edit">
+        <div class="setup-head"><h3>Request rules</h3>
+          <button type="button" class="btn btn-secondary btn-sm" id="prog-import">${icon("upload")}Import scope</button></div>
+        <div class="field"><label for="pr-rate">Rate limit (requests per second)</label>
+          <input class="input mono" id="pr-rate" type="number" min="0.01" max="1000" step="any" value="${p.rate_limit ?? ""}" placeholder="default ${esc(p.default_rate)}"></div>
+        <div class="field"><label>Headers added to every request</label>
+          <div id="hdr-list">${p.header_items.map(headerRow).join("")}</div>
+          <button type="button" class="btn btn-ghost btn-sm add-hdr" id="hdr-add">${icon("plus")}Add header</button>
+          <p class="hint">Values for Authorization, Cookie and other secrets stay hidden here and are kept unless you type a new one.</p></div>
+        <div class="field"><label for="pr-ex-in">Vulnerability types the program won't accept</label>
+          <div class="chip-input" id="pr-ex">${p.excluded_vulns.map((v) => `<span class="xchip">${esc(v)}<button type="button" aria-label="Remove ${esc(v)}">${icon("x")}</button></span>`).join("")}
+            <input id="pr-ex-in" placeholder="Type and press Enter, like self-xss" autocomplete="off"></div></div>
+        <div class="field"><label for="pr-notes">Notes</label><textarea class="input" id="pr-notes" rows="3" placeholder="Anything from the program policy you want to remember">${esc(p.notes || "")}</textarea></div>
+        <div class="dialog-actions"><button class="btn btn-primary" type="submit">Save rules</button></div>
+      </form>
+    </div>`;
+
+  const hdrList = $("hdr-list");
+  const wireHdr = (row) => row.querySelector("[data-hdr-del]").addEventListener("click", () => row.remove());
+  hdrList.querySelectorAll(".hdr-row").forEach(wireHdr);
+  $("hdr-add").addEventListener("click", () => {
+    hdrList.insertAdjacentHTML("beforeend", headerRow({}));
+    const row = hdrList.lastElementChild; wireHdr(row); row.querySelector("input").focus();
+  });
+
+  const chips = $("pr-ex");
+  const wireChip = (c) => c.querySelector("button").addEventListener("click", () => c.remove());
+  chips.querySelectorAll(".xchip").forEach(wireChip);
+  $("pr-ex-in").addEventListener("keydown", (e) => {
+    const v = e.target.value.trim().replace(/,$/, "");
+    if ((e.key === "Enter" || e.key === ",") && v) {
+      e.preventDefault();
+      e.target.insertAdjacentHTML("beforebegin", `<span class="xchip">${esc(v)}<button type="button" aria-label="Remove ${esc(v)}">${icon("x")}</button></span>`);
+      wireChip(e.target.previousElementSibling); e.target.value = "";
+    } else if (e.key === "Backspace" && !e.target.value && e.target.previousElementSibling) {
+      e.target.previousElementSibling.remove();
+    }
+  });
+
+  $("ws-edit").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api("/api/workspace", jsonBody("PATCH", {
+        name: $("pe-name").value.trim(), domain: $("pe-domain").value.trim(),
+        platform: $("pe-platform").value, program_url: $("pe-url").value.trim(),
+      }));
+      toast("workspace saved"); loadStatus(); loadWorkspaces();
+    } catch (err) { toast(err.message, true); }
+  });
+  $("prog-edit").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const headers = [];
+    for (const row of hdrList.querySelectorAll(".hdr-row")) {
+      const name = row.querySelector(".hdr-name").value.trim();
+      const val = row.querySelector(".hdr-val");
+      if (!name) continue;
+      if (val.dataset.masked && !val.value) headers.push({ name, keep: true });
+      else headers.push({ name, value: val.value });
+    }
+    const rate = $("pr-rate").value.trim();
+    try {
+      await api("/api/program", jsonBody("PUT", {
+        rate: rate === "" ? null : Number(rate), headers,
+        excluded_vulns: [...chips.querySelectorAll(".xchip")].map((c) => c.textContent.trim()),
+        notes: $("pr-notes").value,
+      }));
+      toast("rules saved"); loadGuard(); renderProgram(panel);
+    } catch (err) { toast(err.message, true); }
+  });
+  $("prog-import").addEventListener("click", openImport);
+}
+
+// --------------------------------------------------------------- import dialog (HackerOne / Bugcrowd)
+const IMP = { data: null, req: null };
+
+function openImport() {
+  _lastFocus = document.activeElement;
+  $("imp-modal").hidden = false;
+  $("imp-backdrop").hidden = false;
+  showImportStep("source");
+}
+function closeImport() {
+  if ($("imp-modal").hidden) return;
+  $("imp-modal").hidden = true;
+  $("imp-backdrop").hidden = true;
+  $("imp-token").value = "";
+  IMP.data = null;
+  if (_lastFocus && _lastFocus.focus) _lastFocus.focus();
+}
+function showImportStep(step) {
+  $("imp-source").hidden = step !== "source";
+  $("imp-review").hidden = step !== "review";
+  $("imp-title").textContent = step === "review" ? "Check the rules before saving" : "Import scope";
+  if (step === "source") syncImportSource();
+}
+function syncImportSource() {
+  const src = segValue($("imp-modal"), "imp-src") || "h1";
+  $("imp-modal").dataset.src = src;
+  $("imp-handle-label").textContent = src === "bc" ? "Engagement code" : "Program handle";
+  $("imp-handle").placeholder = src === "bc" ? "example-corp or the engagement page link" : "example or https://hackerone.com/example";
+}
+
+async function readImport() {
+  const src = segValue($("imp-modal"), "imp-src") || "h1";
+  let req;
+  if (src === "paste") {
+    req = { platform: $("imp-paste-platform").value, mode: "paste", text: $("imp-text").value };
+    if (!req.text.trim()) return toast("Paste the export or choose a file first", true);
+  } else {
+    req = {
+      platform: src === "bc" ? "bugcrowd" : "hackerone", mode: "api",
+      handle: $("imp-handle").value.trim(), username: $("imp-user").value.trim(),
+      token: $("imp-token").value, region: $("imp-region").value,
+    };
+  }
+  const btn = $("imp-read");
+  btn.disabled = true; btn.textContent = "Reading…";
+  try {
+    const data = await api("/api/import/preview", jsonBody("POST", req));
+    IMP.data = data; IMP.req = { platform: req.platform };
+    $("imp-token").value = "";   // used once, not kept in the page
+    renderImportReview();
+    showImportStep("review");
+  } catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; btn.textContent = "Read scope"; }
+}
+
+function renderImportReview() {
+  const d = IMP.data;
+  const prog = d.program || {};
+  const actTag = { in: '<span class="tag st-accent">in</span>', out: '<span class="tag sev-critical">out</span>', skip: '<span class="tag tag-plain">listed</span>' };
+  const rows = d.items.map((it, i) => {
+    const can = it.action !== "skip" && !it.existing;
+    const bounty = it.bounty === true ? "yes" : it.bounty === false ? "no" : "";
+    const note = [it.existing ? `Already a ${it.existing} rule.` : "", it.note].filter(Boolean).join(" ");
+    return `<tr class="${can ? "" : "muted-row"}">
+      <td><input type="checkbox" class="imp-pick" data-i="${i}" ${can ? "checked" : "disabled"} aria-label="Save ${esc(it.pattern || it.identifier)}"></td>
+      <td>${actTag[it.action] || ""}</td>
+      <td class="mono">${esc(it.pattern || it.identifier)}${it.pattern && it.pattern !== it.identifier ? `<div class="text-muted small">from ${esc(it.identifier)}</div>` : ""}</td>
+      <td class="text-muted">${esc(it.asset_type)}</td>
+      <td class="text-muted">${bounty}</td>
+      <td class="imp-note">${esc(note)}${it.instruction ? `<details><summary>Program note</summary><p>${esc(it.instruction)}</p></details>` : ""}</td>
+    </tr>`;
+  }).join("");
+  const sug = d.suggestions || {};
+  const sugRows = [];
+  if (sug.rate) sugRows.push(`<label class="sug"><input type="checkbox" id="sug-rate"> Set the rate limit to <b class="mono">${esc(sug.rate)}</b> per second <span class="text-muted">(policy says “${esc(sug.rate_text)}”)</span></label>`);
+  (sug.headers || []).forEach((h, i) => sugRows.push(`<label class="sug"><input type="checkbox" class="sug-hdr" data-i="${i}"> Add header <b class="mono">${esc(h.name)}</b>
+     <input class="input mono sug-val" data-i="${i}" value="${esc(h.value)}" placeholder="${esc(h.hint || "value")}"></label>`));
+
+  $("imp-review").querySelector(".imp-summary").innerHTML = `
+    <div><b>${esc(prog.name || prog.handle || "Program")}</b>${prog.offers_bounties === false ? ' <span class="tag tag-plain">no bounty</span>' : ""}</div>
+    <div class="text-muted">${d.counts.in} in scope · ${d.counts.out} out of scope · ${d.counts.skip} listed for reference only</div>`;
+  $("imp-table").innerHTML = d.items.length
+    ? `<table class="table"><thead><tr><th><input type="checkbox" id="imp-all" checked aria-label="Select all"></th><th>Rule</th><th>Pattern</th><th>Asset type</th><th>Bounty</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table>`
+    : `<div class="empty">This export had no assets.</div>`;
+  $("imp-policy").innerHTML = prog.policy
+    ? `<details><summary>Read the program policy (${prog.policy.length.toLocaleString()} characters)</summary><pre class="policy">${esc(prog.policy)}</pre></details>`
+    : `<p class="hint">No policy text came with this import. Read it on the program page before you start.</p>`;
+  $("imp-sugs").innerHTML = sugRows.length
+    ? `<h4>The policy seems to ask for these. Nothing is applied unless you tick it.</h4>${sugRows.join("")}`
+    : "";
+  const all = $("imp-all");
+  if (all) all.addEventListener("change", () => $("imp-table").querySelectorAll(".imp-pick:not(:disabled)").forEach((c) => { c.checked = all.checked; }));
+  updateImportCount();
+  $("imp-table").addEventListener("change", updateImportCount);
+}
+function updateImportCount() {
+  const n = $("imp-table").querySelectorAll(".imp-pick:checked").length;
+  $("imp-apply").textContent = n ? `Save ${n} rule${n === 1 ? "" : "s"}` : "Save";
+}
+
+async function applyImport() {
+  const d = IMP.data;
+  if (!d) return;
+  const items = [...$("imp-table").querySelectorAll(".imp-pick:checked")].map((c) => {
+    const it = d.items[Number(c.dataset.i)];
+    return { pattern: it.pattern, action: it.action, note: (it.note || "").replace(/Listed twice\.?/, "").trim().slice(0, 120) };
+  });
+  const rateOn = $("sug-rate") && $("sug-rate").checked;
+  const hdrs = [...document.querySelectorAll(".sug-hdr:checked")].map((c) => {
+    const i = c.dataset.i;
+    return { name: d.suggestions.headers[i].name, value: document.querySelector(`.sug-val[data-i="${i}"]`).value.trim() };
+  });
+  if (hdrs.some((h) => !h.value)) return toast("Fill in a value for each header you ticked", true);
+  if (!items.length && !rateOn && !hdrs.length) return toast("Tick at least one rule", true);
+  try {
+    let added = 0, skipped = [];
+    if (items.length) {
+      const r = await api("/api/import/apply", jsonBody("POST", {
+        platform: IMP.req.platform, program: (d.program && (d.program.handle || d.program.name)) || "", items,
+      }));
+      added = r.added.length; skipped = r.skipped;
+    }
+    if (rateOn || hdrs.length) {
+      const p = await api("/api/program");
+      const headers = p.header_items.filter((h) => !hdrs.some((n) => n.name.toLowerCase() === h.name.toLowerCase()))
+        .map((h) => (h.masked ? { name: h.name, keep: true } : { name: h.name, value: h.value }));
+      await api("/api/program", jsonBody("PUT", {
+        rate: rateOn ? d.suggestions.rate : p.rate_limit, headers: headers.concat(hdrs),
+        excluded_vulns: p.excluded_vulns, notes: p.notes,
+      }));
+    }
+    closeImport();
+    toast(`saved ${added} rule${added === 1 ? "" : "s"}${skipped.length ? `, skipped ${skipped.length}` : ""}`);
+    loadGuard();
+    if (STATE.tab === "scope" || STATE.tab === "program") loadTab(STATE.tab); else loadTab("scope");
+  } catch (e) { toast(e.message, true); }
+}
+
+function wireImport() {
+  $("imp-close").addEventListener("click", closeImport);
+  $("imp-backdrop").addEventListener("click", closeImport);
+  $("imp-modal").querySelectorAll('input[name="imp-src"]').forEach((r) => r.addEventListener("change", syncImportSource));
+  $("imp-read").addEventListener("click", readImport);
+  $("imp-back").addEventListener("click", () => showImportStep("source"));
+  $("imp-apply").addEventListener("click", applyImport);
+  $("imp-file").addEventListener("change", (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    if (f.size > 5_000_000) return toast("That file is over 5 MB", true);
+    const rd = new FileReader();
+    rd.onload = () => {
+      $("imp-text").value = rd.result;
+      if (/\.csv$/i.test(f.name)) $("imp-paste-platform").value = "hackerone";
+    };
+    rd.readAsText(f);
+  });
 }
 
 // --------------------------------------------------------------- scope guard + request log
@@ -386,7 +806,8 @@ async function loadGuard() {
     <div class="kv"><b>rate</b><span class="mono">${esc(p.rate)} req/s</span></div>
     <div class="kv"><b>headers</b><span class="mono">${p.headers.length ? esc(p.headers.join(", ")) : "none"}</span></div>
     ${p.dry_run ? `<div class="kv"><b>mode</b><span class="tag sev-medium">dry-run: nothing is sent</span></div>` : ""}
-    <p class="hint">Set the rate and headers with <span class="mono">mewtwo program set</span>.</p>`;
+    <p class="hint"><button class="linkish" data-goto="scope">Edit scope</button> · <button class="linkish" data-goto="program">Rate and headers</button></p>`;
+  box.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => loadTab(b.dataset.goto)));
 }
 
 async function loadChecks() {
@@ -661,8 +1082,8 @@ async function submitWorkspace(e) {
     await loadWorkspaces();
     await loadStatus();
     loadGuard();
-    await loadTab(STATE.tab === "scope" ? "scope" : "overview");
-    if (r.created) toast("Next: add in-scope patterns in the Scope view");
+    await loadTab(r.created ? "scope" : (STATE.tab === "scope" ? "scope" : "overview"));
+    if (r.created) toast("Next: add scope rules here, or import them from the program page");
   } catch (err) { toast(err.message, true); }
 }
 
@@ -710,8 +1131,9 @@ function wire() {
   $("ws-cancel").addEventListener("click", closeModal);
   $("modal-backdrop").addEventListener("click", closeModal);
   $("ws-form").addEventListener("submit", submitWorkspace);
+  wireImport();
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { closeWsMenu(); closeDrawer(); closeModal(); }
+    if (e.key === "Escape") { closeWsMenu(); closeDrawer(); closeModal(); closeImport(); }
   });
 }
 

@@ -23,6 +23,8 @@
     <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
     <symbol id="i-bug" viewBox="0 0 24 24"><rect x="8" y="6" width="8" height="14" rx="4"/><path d="M12 20v-9M8 10H4M20 10h-4M8 15H3M21 15h-5M9 6l-2-3M15 6l2-3"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
     <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol>
     <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
@@ -45,6 +47,7 @@
       <button data-tab="vectors" class="tab" title="Attack surface"><svg class="icon" aria-hidden="true"><use href="#i-target"/></svg><span>Surface</span></button>
       <button data-tab="findings" class="tab" title="Findings"><svg class="icon" aria-hidden="true"><use href="#i-bug"/></svg><span>Findings</span></button>
       <button data-tab="scope" class="tab" title="Scope"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>Scope</span></button>
+      <button data-tab="program" class="tab" title="Program rules"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Program</span></button>
       <button data-tab="requests" class="tab" title="Requests"><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg><span>Requests</span></button>
     </nav>
 
@@ -170,8 +173,62 @@
         <button type="button" class="btn btn-secondary" id="ws-cancel">Cancel</button>
         <button type="submit" class="btn btn-primary">Create</button>
       </div>
-      <p class="hint">After creating, add in-scope patterns in the Scope view before hunting.</p>
+      <p class="hint">Next you add scope rules in the Scope view, by hand or imported from HackerOne or Bugcrowd.</p>
     </form>
+  </div>
+
+  <!-- scope import dialog -->
+  <div class="dialog-backdrop" id="imp-backdrop" hidden></div>
+  <div class="dialog dialog-wide" id="imp-modal" role="dialog" aria-modal="true" aria-labelledby="imp-title" hidden data-src="h1">
+    <div class="dialog-head">
+      <h2 class="dialog-title" id="imp-title">Import scope</h2>
+      <button class="btn btn-icon btn-ghost" id="imp-close" aria-label="Close dialog"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+
+    <div id="imp-source" class="imp-step">
+      <div class="seg seg-wide" role="radiogroup" aria-label="Where the scope comes from">
+        <label class="seg-opt"><input type="radio" name="imp-src" value="h1" checked><span>HackerOne API</span></label>
+        <label class="seg-opt"><input type="radio" name="imp-src" value="bc"><span>Bugcrowd API</span></label>
+        <label class="seg-opt"><input type="radio" name="imp-src" value="paste"><span>Paste or upload a file</span></label>
+      </div>
+
+      <div class="imp-api">
+        <div class="field"><label for="imp-handle" id="imp-handle-label">Program handle</label>
+          <input class="input mono" id="imp-handle" autocomplete="off" spellcheck="false" placeholder="example or https://hackerone.com/example"></div>
+        <div class="field only-h1"><label for="imp-user">API username</label>
+          <input class="input mono" id="imp-user" autocomplete="off" spellcheck="false" placeholder="the identifier shown next to your token"></div>
+        <div class="field only-bc"><label for="imp-region">Region</label>
+          <select class="input" id="imp-region"><option value="us">bugcrowd.com</option><option value="eu">eu.bugcrowd.net</option></select></div>
+        <div class="field"><label for="imp-token" id="imp-token-label">API token</label>
+          <input class="input mono" id="imp-token" type="password" autocomplete="off" spellcheck="false" placeholder="used for this request only"></div>
+        <p class="hint">Your token goes straight to the platform's API for this one request. Mewtwo never saves or logs it, and the page clears it afterwards. You can also set it as an environment variable and leave this empty.</p>
+      </div>
+
+      <div class="imp-paste">
+        <div class="field"><label for="imp-paste-platform">What you're pasting</label>
+          <select class="input" id="imp-paste-platform">
+            <option value="hackerone">HackerOne scope CSV or API JSON</option>
+            <option value="bugcrowd">Bugcrowd scope JSON or target list</option>
+          </select></div>
+        <div class="field"><label for="imp-text">Export</label>
+          <textarea class="input mono" id="imp-text" rows="7" placeholder="Paste the CSV from the program's scope page, or API JSON"></textarea></div>
+        <label class="btn btn-secondary btn-sm file-btn"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>Choose a file<input type="file" id="imp-file" accept=".csv,.json,.txt,text/csv,application/json,text/plain"></label>
+      </div>
+
+      <div class="dialog-actions"><button class="btn btn-primary" id="imp-read">Read scope</button></div>
+    </div>
+
+    <div id="imp-review" class="imp-step" hidden>
+      <div class="imp-summary"></div>
+      <p class="hint">Ticked rows become scope rules. Rows marked “listed” are apps, hardware or other assets the guard can't hold as a host pattern; they're shown so you know they exist.</p>
+      <div class="table-wrap imp-table" id="imp-table"></div>
+      <div class="imp-sugs" id="imp-sugs"></div>
+      <div id="imp-policy"></div>
+      <div class="dialog-actions">
+        <button class="btn btn-secondary" id="imp-back">Back</button>
+        <button class="btn btn-primary" id="imp-apply">Save</button>
+      </div>
+    </div>
   </div>
 
   <div id="toast" class="toast" role="alert" hidden></div>
