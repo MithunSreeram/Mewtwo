@@ -1,6 +1,6 @@
 # Industry design system
 
-Industry is a wireframe: steel-blue on a light technical ground, Barlow Condensed headings over Barlow, a modular grid, and cards, figures and buttons framed as blueprint objects — square-cornered, hairline-bordered, with "+" registration marks at the corners. Cards and figures stay transparent line drawings; the primary button is the one solid object on the board, an accent fill that keeps the square corners and the marks. Photography is duotoned into the steel accent and icons are thin-stroke.
+Industry is a wireframe. The Mewtwo dashboard runs its AMOLED edition: electric cyan on a pure black ground, condensed headings over the system font, a modular grid, and cards, figures and buttons framed as blueprint objects — square-cornered, hairline-bordered, with "+" registration marks at the corners. Cards and figures stay transparent line drawings; the primary button is the one solid object on the board, an accent fill that keeps the square corners and the marks. Photography is duotoned into the cyan accent and icons are thin-stroke.
 
 ## How to use this
 
@@ -15,11 +15,11 @@ Modular grid layouts — content in equal-width cells, strong horizontal and ver
 
 ## Color
 
-A light ground (`--color-bg` #f2f2f3) with `--color-text` #1d1f20 and a single accent #5980a6 (this is a mono scheme: no second accent was chosen — the `--color-accent-2-*` variables carry a machine-derived stand-in kept only so both sets resolve; treat them as one role). Each role carries a 100–900 tonal ramp (`--color-neutral-100` … `--color-accent-2-900`) generated in OKLCH on a shared perceptual lightness scale, so the same step of any ramp has the same visual weight. Use the light steps (100–300) for tinted fills, hovers and subtle borders, 500 as the role's base, and the dark steps (700–900) for text on tinted fills and for pressed states; prefer ramp steps over ad-hoc `color-mix()`. For elevation use `--shadow-sm/md/lg` (already tuned to the ground) rather than ad-hoc box-shadows.
+An AMOLED ground (`--color-bg` #000000) with `--color-text` #e4e8ea and a single electric-cyan accent #00e1ff. Cyan is the one colour that lights things up: the primary button, the active tab, a running job, links and focus rings. Status colours stay separate from it so they read at a glance: red (`--sev-crit-fg`) for critical findings and blocked requests, orange and amber for high and medium, and green (`--ok`) for alive hosts and finished jobs. Each role carries a 100–900 ramp that runs dark to light on black: 100–300 are deep tints for fills and hovers, 500 is the base, 700–900 are bright steps for text on tinted fills. Panels are thin hairline borders on black, never grey slabs, and elevation is a hairline edge plus deep shadow (`--shadow-sm/md/lg`). `--glow` is a soft cyan halo kept for the few things that should stand out.
 
 ## Type
 
-Barlow Condensed for headings over Barlow for body text, loaded as `--font-heading` / `--font-body`. Density 0.85× and radius 4px are already baked into the `--space-*` / `--radius-*` scales — use the variables, not raw numbers.
+Condensed headings (Barlow Condensed where installed, then Roboto Condensed or Arial Narrow) over the system UI font, as `--font-heading` / `--font-body`. Nothing loads from outside, so the page works offline. Live output and request logs use the monospace stack in `--mono`. Density 0.85× and radius 4px are already baked into the `--space-*` / `--radius-*` scales — use the variables, not raw numbers.
 
 ## Icons
 
@@ -50,7 +50,7 @@ States are built in: hovers and pressed states come from the accent ramp, keyboa
 
 - Frame cards, figures and primary buttons as blueprint objects: the `.blueprint` class plus four `<i class="corner …">` marks.
 - Keep the grid visible — equal cells, strong horizontal and vertical rhythm.
-- Condense headings (Barlow Condensed) and keep body copy in Barlow.
+- Condense headings and keep body copy in the system UI font.
 - Duotone photographs with the `.duotone` wrapper so they take the accent.
 
 ## Don't

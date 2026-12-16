@@ -1,49 +1,53 @@
-/* Industry — design-system tokens and component classes. This file is the source of truth for the system's look; retune it here and see readme.md. */
-@import url('https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;700&family=Barlow+Condensed:wght@400;600&display=swap');
+/* Industry, AMOLED edition: design-system tokens and component classes. Pure black ground,
+   one electric-cyan accent, red and amber kept for danger and warnings. This file is the source
+   of truth for the system's look; retune it here and see readme.md. No external font loads. */
 
 :root {
-  --color-bg: #f2f2f3;
-  --color-surface: #e9e9ea;
-  --color-text: #1d1f20;
-  --color-accent: #5980a6;
-  --color-accent-2: #728fab;
-  --color-divider: color-mix(in srgb, #1d1f20 16%, transparent);
+  color-scheme: dark;
+  --color-bg: #000000;
+  --color-surface: #0a0c0d;
+  --color-text: #e4e8ea;
+  --color-accent: #00e1ff;
+  --color-accent-2: #5ce8ff;
+  --color-divider: color-mix(in srgb, #e4e8ea 14%, transparent);
 
-  /* Tonal ramps — generated in OKLCH on one shared lightness scale, so the
-     same step of any role matches the others in visual value. */
-  --color-neutral-100: #f5f5f8;
-  --color-neutral-200: #e7e7ea;
-  --color-neutral-300: #d4d4d7;
-  --color-neutral-400: #b7b7ba;
-  --color-neutral-500: #98989b;
-  --color-neutral-600: #7a7a7d;
-  --color-neutral-700: #5d5d60;
-  --color-neutral-800: #424244;
-  --color-neutral-900: #2b2b2d;
+  /* Tonal ramps run dark to light on the black ground: 100-300 are deep tints for fills
+     and hovers, 500 is the base, 700-900 are bright steps for text on tinted fills. */
+  --color-neutral-100: #0e0f10;
+  --color-neutral-200: #17191a;
+  --color-neutral-300: #232628;
+  --color-neutral-400: #3a3e41;
+  --color-neutral-500: #5f6468;
+  --color-neutral-600: #858a8e;
+  --color-neutral-700: #a9aeb1;
+  --color-neutral-800: #ccd0d2;
+  --color-neutral-900: #eceff0;
 
-  --color-accent-100: #eef6ff;
-  --color-accent-200: #d6ebff;
-  --color-accent-300: #b5d9fd;
-  --color-accent-400: #94bce3;
-  --color-accent-500: #749dc4;
-  --color-accent-600: #597ea3;
-  --color-accent-700: #416180;
-  --color-accent-800: #2c455d;
-  --color-accent-900: #1d2d3d;
+  --color-accent-100: #001a1f;
+  --color-accent-200: #002c35;
+  --color-accent-300: #004755;
+  --color-accent-400: #00b8d1;
+  --color-accent-500: #00cfeb;
+  --color-accent-600: #33e7ff;
+  --color-accent-700: #5ceaff;
+  --color-accent-800: #8ff1ff;
+  --color-accent-900: #c9f9ff;
 
-  --color-accent-2-100: #eef6ff;
-  --color-accent-2-200: #d6ebff;
-  --color-accent-2-300: #bdd8f2;
-  --color-accent-2-400: #9ebbd8;
-  --color-accent-2-500: #7e9cb8;
-  --color-accent-2-600: #627d98;
-  --color-accent-2-700: #486077;
-  --color-accent-2-800: #314457;
-  --color-accent-2-900: #1f2d3a;
+  --color-accent-2-100: #001a1f;
+  --color-accent-2-200: #002c35;
+  --color-accent-2-300: #004755;
+  --color-accent-2-400: #00b8d1;
+  --color-accent-2-500: #00cfeb;
+  --color-accent-2-600: #33e7ff;
+  --color-accent-2-700: #5ceaff;
+  --color-accent-2-800: #8ff1ff;
+  --color-accent-2-900: #c9f9ff;
 
-  --font-heading: "Barlow Condensed", system-ui, sans-serif;
+  --glow: 0 0 12px color-mix(in srgb, var(--color-accent) 45%, transparent);
+
+  --font-heading: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
   --font-heading-weight: 600;
-  --font-body: "Barlow", system-ui, sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
   --space-1: 3.4px;
   --space-2: 6.8px;
@@ -56,11 +60,10 @@
   --radius-md: 4px;
   --radius-lg: 7px;
 
-  /* Elevation — derived from the ground: soft ink-tinted shadows on a
-     light theme, a hairline edge + ambient darkness on a dark one. */
-  --shadow-sm: 0 1px 2px color-mix(in srgb, #2b2b2d 14%, transparent);
-  --shadow-md: 0 3px 10px color-mix(in srgb, #2b2b2d 16%, transparent);
-  --shadow-lg: 0 12px 32px color-mix(in srgb, #2b2b2d 22%, transparent);
+  /* Elevation on black: no grey slabs, just a hairline edge and deep shadow. */
+  --shadow-sm: 0 0 0 1px var(--color-divider);
+  --shadow-md: 0 0 0 1px var(--color-divider), 0 6px 18px #000;
+  --shadow-lg: 0 0 0 1px var(--color-divider), 0 16px 40px #000;
 }
 
 body {
@@ -149,7 +152,7 @@ figcaption {
 }
 .btn svg { display: block; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.btn-primary { background: var(--color-accent); color: var(--color-bg); }
+.btn-primary { background: var(--color-accent); color: var(--color-bg); box-shadow: var(--glow); }
 .btn-primary:hover { background: var(--color-accent-600); }
 .btn-primary:active { background: var(--color-accent-700); }
 .btn-secondary { border-color: var(--color-divider); }
@@ -262,7 +265,7 @@ textarea.input { min-height: 90px; resize: vertical; }
 .dialog-backdrop {
   position: fixed; inset: 0; display: grid; place-items: center;
   padding: var(--space-4);
-  background: color-mix(in srgb, var(--color-neutral-900) 50%, transparent);
+  background: color-mix(in srgb, #000 75%, transparent);
 }
 .dialog {
   width: min(440px, 100%); display: flex; flex-direction: column; gap: var(--space-3);

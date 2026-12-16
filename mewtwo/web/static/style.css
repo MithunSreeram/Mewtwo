@@ -4,11 +4,12 @@
 
 :root {
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  /* Semantic severity scale — functional data encoding, not decoration: a hunter
-     must spot a critical instantly. Tinted fills on the light ground, deep text. */
-  --sev-crit-bg: #f7dede; --sev-crit-fg: #8c1d1d;
-  --sev-high-bg: #fbe6d4; --sev-high-fg: #974510;
-  --sev-med-bg:  #f8eece; --sev-med-fg:  #86610a;
+  /* Semantic severity scale: functional data encoding, not decoration. A hunter
+     must spot a critical instantly. Deep tinted fills on black, bright text. */
+  --sev-crit-bg: #2a0507; --sev-crit-fg: #ff4d5e;
+  --sev-high-bg: #2a1203; --sev-high-fg: #ff8a3d;
+  --sev-med-bg:  #261d02; --sev-med-fg:  #ffc53d;
+  --ok: #3ddc84;
 }
 
 body { font-size: 15px; }
@@ -26,8 +27,9 @@ body { font-size: 15px; }
 .ws-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .ws-pick .input { width: auto; min-height: 30px; padding: 2px 8px; }
 .conn-dot { color: var(--color-neutral-400); font-size: 12px; }
-.conn-dot.live { color: #2f8a4e; }
+.conn-dot.live { color: var(--ok); text-shadow: 0 0 8px var(--ok); }
 #badge-ai.on, #badge-auth.on { background: var(--color-accent-100); color: var(--color-accent-800); }
+#badge-dry.on { background: var(--sev-med-bg); color: var(--sev-med-fg); }
 
 /* ---- layout ---- */
 .layout { display: grid; grid-template-columns: 1fr 340px; gap: var(--space-6);
@@ -40,7 +42,7 @@ body { font-size: 15px; }
 .stat { padding: var(--space-3) var(--space-4); }
 .stat .n { font-family: var(--font-heading); font-weight: var(--font-heading-weight);
   font-size: 34px; line-height: 1; }
-.stat.hot .n { color: var(--color-accent); }
+.stat.hot .n { color: var(--color-accent); text-shadow: var(--glow); }
 .stat .l { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-accent); margin-top: 6px; }
 .stat .sub { font-size: 11px; color: color-mix(in srgb, var(--color-text) 55%, transparent); }
 
@@ -55,7 +57,7 @@ body { font-size: 15px; }
   font-family: var(--font-heading); font-weight: var(--font-heading-weight);
   font-size: 15px; padding: var(--space-2) var(--space-3); cursor: pointer; }
 .tab:hover { color: var(--color-text); }
-.tab.active { color: var(--color-accent); border-bottom-color: var(--color-accent); }
+.tab.active { color: var(--color-accent); border-bottom-color: var(--color-accent); text-shadow: var(--glow); }
 
 /* ---- panel / tables ---- */
 .panel { margin-top: var(--space-4); min-height: 220px; }
@@ -119,16 +121,16 @@ body { font-size: 15px; }
 .sev-medium { background: var(--sev-med-bg); color: var(--sev-med-fg); }
 .sev-low { background: var(--color-accent-100); color: var(--color-accent-800); }
 .sev-informational { background: var(--color-neutral-200); color: var(--color-neutral-800); }
-.yes { color: #2f8a4e; } .no { color: color-mix(in srgb, var(--color-text) 40%, transparent); }
+.yes { color: var(--ok); } .no { color: color-mix(in srgb, var(--color-text) 40%, transparent); }
 
 /* ---- sidebar ---- */
 .sidebar { display: flex; flex-direction: column; gap: var(--space-4); }
 .sidebar h6 { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 var(--space-2); }
 .job-status { font-family: var(--mono); font-size: 12px; padding: 6px 10px;
   border: 1px solid var(--color-divider); background: var(--color-surface); margin-bottom: var(--space-2); }
-.job-status.running { color: var(--color-accent-700); border-color: var(--color-accent); }
+.job-status.running { color: var(--color-accent); border-color: var(--color-accent); box-shadow: var(--glow); }
 .job-status.error { color: var(--sev-crit-fg); border-color: var(--sev-crit-fg); }
-.job-status.done { color: #2f8a4e; }
+.job-status.done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, transparent); }
 .ctl-group { border-top: 1px solid var(--color-divider); padding-top: var(--space-3);
   margin-top: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
 .ctl-group:first-of-type { border-top: none; padding-top: 0; margin-top: 0; }
@@ -147,17 +149,17 @@ body { font-size: 15px; }
   display: flex; flex-direction: column; gap: 1px; margin-top: var(--space-2); }
 .log .line { padding: 1px 2px; white-space: pre-wrap; word-break: break-word; }
 .log .t { color: color-mix(in srgb, var(--color-text) 40%, transparent); }
-.log .ev-start { color: var(--color-accent-700); }
-.log .ev-done { color: #2f8a4e; }
+.log .ev-start { color: var(--color-accent); }
+.log .ev-done { color: var(--ok); }
 .log .ev-error { color: var(--sev-crit-fg); }
 .log .ev-finding { color: var(--sev-high-fg); }
-.log .ev-phase { color: color-mix(in srgb, var(--color-text) 60%, transparent); }
+.log .ev-phase { color: color-mix(in srgb, var(--color-text) 72%, transparent); }
 
 /* ---- finding drawer (slide-over) ---- */
 .drawer-backdrop { position: fixed; inset: 0; z-index: 30;
-  background: color-mix(in srgb, var(--color-neutral-900) 45%, transparent); }
+  background: color-mix(in srgb, #000 70%, transparent); }
 .drawer { position: fixed; top: var(--space-3); right: var(--space-3); bottom: var(--space-3);
-  width: min(620px, 94vw); z-index: 31; background: var(--color-bg);
+  width: min(620px, 94vw); z-index: 31; background: var(--color-bg); border-left: 1px solid var(--color-accent-300);
   box-shadow: var(--shadow-lg); display: flex; flex-direction: column; }
 .drawer-head { display: flex; justify-content: space-between; align-items: center;
   padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-divider); }
@@ -206,3 +208,11 @@ body { font-size: 15px; }
 .guard-box .kv { display: flex; gap: 8px; font-size: 13px; margin: 3px 0; }
 .guard-box .kv b { min-width: 58px; color: color-mix(in srgb, var(--color-text) 55%, transparent); font-weight: 500; }
 .guard-box .hint { font-size: 12px; margin-top: 6px; }
+
+/* AMOLED: the live log and request log read as a terminal */
+.log-card { background: #000; }
+.log { scrollbar-color: var(--color-neutral-400) #000; }
+.table tbody tr:hover { background: color-mix(in srgb, var(--color-accent) 6%, transparent); }
+.sev-low { box-shadow: inset 0 0 0 1px var(--color-accent-300); }
+.sev-critical { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sev-crit-fg) 40%, transparent); }
+.blueprint > .corner { color: color-mix(in srgb, var(--color-accent) 70%, transparent); }
