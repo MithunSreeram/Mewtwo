@@ -235,6 +235,13 @@ def scope_add(pattern, scope_type, notes):
         error("No target in workspace.")
         raise SystemExit(1)
 
+    from .guard import validate_pattern
+
+    try:
+        pattern = validate_pattern(pattern)["pattern"]
+    except ValueError as e:
+        error(str(e))
+        raise SystemExit(1)
     type_map = {"in": ScopeType.IN_SCOPE, "out": ScopeType.OUT_OF_SCOPE, "info": ScopeType.INFORMATIONAL}
     entry = ScopeEntry(
         target_id=targets[0]["id"],
@@ -331,31 +338,22 @@ def _program_row(db):
 @click.option("--exclude-vuln", "excluded", multiple=True, help="Vuln class the program won't pay for (e.g. 'Open Redirect'). Repeatable.")
 @click.option("--notes", default=None, help="Program rules to remember (e.g. 'no automated scanning on api.*').")
 def program_set(rate, headers, excluded, notes):
-    """Set program rules for the active workspace."""
-    import json
-
+    """Set program rules for the active workspace (the dashboard's Program view saves the same row)."""
     from . import guard
+    from .program_rules import parse_header_line, save_program
 
     db = get_db(config.db_path())
     row = _program_row(db)
-    if rate is not None:
-        if rate <= 0:
-            raise click.BadParameter("rate must be > 0")
-        row["rate_limit"] = rate
-    for h in headers:
-        if ":" not in h:
-            raise click.BadParameter(f"header must look like 'Name: value', got {h!r}")
-        k, v = h.split(":", 1)
-        row["headers_d"][k.strip()] = v.strip()
-    if excluded:
-        row["excluded_l"] = sorted(set(row["excluded_l"]) | set(excluded))
-    if notes is not None:
-        row["notes"] = notes
-    db["program"].upsert({
-        "target_id": row["target_id"], "rate_limit": row["rate_limit"],
-        "headers": json.dumps(row["headers_d"]), "excluded_vulns": json.dumps(row["excluded_l"]),
-        "notes": row["notes"],
-    }, pk="target_id")
+    try:
+        parsed = dict(parse_header_line(h) for h in headers) if headers else None
+        kwargs = {"headers": parsed, "excluded": list(excluded) or None, "notes": notes}
+        if rate is not None:
+            if rate <= 0:
+                raise ValueError("rate must be > 0")
+            kwargs["rate"] = rate
+        save_program(db, row["target_id"], **kwargs)
+    except ValueError as e:
+        raise click.BadParameter(str(e))
     guard.configure(policy=None)
     success("Program rules saved.")
 

@@ -84,6 +84,60 @@ class ScopeReq(BaseModel):
     notes: str = ""
 
 
+class ScopeBulkReq(BaseModel):
+    text: str
+    scope_type: str = "in"
+    notes: str = ""
+
+
+class ScopeEditReq(BaseModel):
+    pattern: str | None = None
+    scope_type: str | None = None
+    notes: str | None = None
+
+
+class HeaderItem(BaseModel):
+    name: str
+    value: str = ""
+    keep: bool = False      # keep the stored value (the UI never receives masked values)
+
+
+class ProgramReq(BaseModel):
+    rate: float | None = None           # None = default rate
+    headers: list[HeaderItem] = []
+    excluded_vulns: list[str] = []
+    notes: str = ""
+
+
+class ImportPreviewReq(BaseModel):
+    platform: str                   # hackerone | bugcrowd
+    mode: str = "paste"             # api | paste
+    handle: str = ""                # HackerOne handle, or Bugcrowd engagement id/code
+    username: str = ""              # HackerOne API username
+    token: str = ""                 # used for this one request, never stored or logged
+    region: str = "us"              # Bugcrowd: us | eu
+    text: str = ""                  # pasted or uploaded export
+
+
+class ImportApplyItem(BaseModel):
+    pattern: str
+    action: str                     # in | out
+    note: str = ""
+
+
+class ImportApplyReq(BaseModel):
+    platform: str = ""
+    program: str = ""
+    items: list[ImportApplyItem]
+
+
+class WorkspaceEditReq(BaseModel):
+    name: str
+    domain: str = ""
+    platform: str = ""
+    program_url: str = ""
+
+
 # --------------------------------------------------------------------------- helpers
 
 def _active_db():
@@ -128,6 +182,45 @@ def pin_policy(db, target_id: str, ws: Path) -> guard.Policy:
     pol = guard.load_policy(db, target_id, ws)
     guard.configure(policy=pol)
     return pol
+
+
+_TYPE_MAP = {"in": "in_scope", "out": "out_of_scope", "info": "informational"}
+_TYPE_SHORT = {v: k for k, v in _TYPE_MAP.items()}
+_MAX_BULK = 500
+
+
+def _scope_type(short: str) -> str:
+    if short not in _TYPE_MAP:
+        raise HTTPException(400, "scope_type must be in, out or info")
+    return _TYPE_MAP[short]
+
+
+def _valid_pattern(pattern: str) -> dict:
+    try:
+        return guard.validate_pattern(pattern)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+def _split_targets(text: str) -> list[str]:
+    """A pasted list: one target per line, or separated by commas or spaces. '#' starts a
+    comment."""
+    items = []
+    for line in text.splitlines():
+        if not line.lstrip().startswith(("http://", "https://")):
+            line = line.split("#", 1)[0]
+        for part in line.replace(",", " ").split():
+            part = part.strip().strip("\"'`<>")
+            if part:
+                items.append(part)
+    return items
+
+
+def _validate_program_url(url: str) -> str:
+    url = (url or "").strip()
+    if url and urlparse(url).scheme not in ("http", "https"):
+        raise HTTPException(400, "The program URL must start with http:// or https://.")
+    return url
 
 
 def _safe_url(url: str | None) -> str:
@@ -309,16 +402,78 @@ def create_app(allowed_hosts: list[str] | None = None, loopback_only: bool = Fal
 
     @app.get("/api/program")
     async def program():
-        """What the scope guard will enforce for the next job (never includes secrets)."""
+        """What the scope guard will enforce for the next job, plus the editable program rules.
+
+        Header values that look like credentials (Authorization, Cookie, *token*, ...) are never
+        sent to the browser: the UI shows them masked and sends ``keep`` to leave them unchanged.
+        """
+        from ..program_rules import get_program, is_sensitive
         ws, db = _active_db()
-        pol = guard.load_policy(db, _target(db)["id"], ws)
+        tid = _target(db)["id"]
+        pol = guard.load_policy(db, tid, ws)
+        prog = get_program(db, tid)
         return {
             "rate": pol.rate,
-            "headers": sorted(pol.headers),   # header names only
+            "rate_limit": prog["rate_limit"],          # None = default
+            "default_rate": guard.DEFAULT_RATE,
+            "headers": sorted(pol.headers),            # header names only
+            "header_items": [
+                {"name": k, "value": "" if is_sensitive(k) else v, "masked": is_sensitive(k)}
+                for k, v in prog["headers"].items()
+            ],
+            "excluded_vulns": prog["excluded_vulns"],
+            "notes": prog["notes"],
             "dry_run": pol.dry_run,
             "in_scope": [r.raw for r in pol.scope.allow],
             "out_of_scope": [r.raw for r in pol.scope.deny],
         }
+
+    @app.put("/api/program")
+    async def program_save(req: ProgramReq):
+        """Save program rules: the dashboard's version of `mewtwo program set`, same code path."""
+        _no_job_running("change program rules")
+        from ..program_rules import get_program, save_program
+        ws, db = _active_db()
+        tid = _target(db)["id"]
+        stored = get_program(db, tid)["headers"]
+        headers = {}
+        for h in req.headers:
+            name = h.name.strip()
+            if h.keep:
+                match = [k for k in stored if k.lower() == name.lower()]
+                if not match:
+                    raise HTTPException(400, f"No stored value for {name}; enter one.")
+                headers[name] = stored[match[0]]
+            else:
+                headers[name] = h.value
+        try:
+            save_program(db, tid, rate=req.rate, headers=headers, replace_headers=True,
+                         excluded=req.excluded_vulns, replace_excluded=True, notes=req.notes)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        pin_policy(db, tid, ws)
+        return await program()
+
+    @app.patch("/api/workspace")
+    async def workspace_edit(req: WorkspaceEditReq):
+        """Edit the active workspace's target details. The folder name (slug) stays the same."""
+        _no_job_running("edit the workspace")
+        ws, db = _active_db()
+        t = _target(db)
+        name = req.name.strip()
+        if not name:
+            raise HTTPException(400, "The workspace needs a name.")
+        domain = req.domain.strip().lower()
+        if domain:
+            v = _valid_pattern(domain)
+            if v["kind"] not in ("domain", "ip"):
+                raise HTTPException(400, "The root domain must be a plain domain like example.com.")
+            domain = v["pattern"]
+        db["targets"].update(t["id"], {
+            "name": name, "root_domain": domain, "platform": req.platform.strip(),
+            "program_url": _validate_program_url(req.program_url),
+        })
+        return await status()
 
     @app.get("/api/requests")
     async def requests_log(last: int = 100):
@@ -343,32 +498,213 @@ def create_app(allowed_hosts: list[str] | None = None, loopback_only: bool = Fal
         tid = _target(db)["id"]
         return [dict(r) for r in db["scope"].rows_where("target_id = ?", [tid])]
 
-    @app.post("/api/scope")
-    async def scope_add(req: ScopeReq):
+    @app.get("/api/scope/validate")
+    async def scope_validate(pattern: str = ""):
+        """Live check for the add-rule form: is this a pattern the guard understands?"""
+        try:
+            v = guard.validate_pattern(pattern)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        ws = config.active_workspace()
+        dup = None
+        if ws is not None:
+            db = get_db(config.db_path(ws))
+            rows = list(db["targets"].rows)
+            if rows:
+                hit = list(db["scope"].rows_where(
+                    "target_id = ? AND pattern = ?", [rows[0]["id"], v["pattern"]]))
+                dup = _TYPE_SHORT.get(hit[0]["scope_type"]) if hit else None
+        return {"ok": True, **v, "duplicate": dup}
+
+    @app.get("/api/scope/check")
+    async def scope_check(url: str):
+        """Would the guard allow a request to this URL? Same answer as `mewtwo scope check`."""
         ws, db = _active_db()
-        tid = _target(db)["id"]
+        url = url.strip()
+        if "://" not in url:
+            url = "https://" + url
+        if urlparse(url).scheme not in ("http", "https") or not urlparse(url).hostname:
+            raise HTTPException(400, "Enter a URL like https://app.example.com/login.")
+        pol = guard.load_policy(db, _target(db)["id"], ws)
+        ok, reason = pol.scope.check(url)
+        return {"url": url, "allowed": ok, "reason": reason}
+
+    def _add_rule(db, tid: str, pattern: str, stype: str, notes: str) -> None:
         from ..models.target import ScopeEntry, ScopeType
         from ..storage.targets import ScopeRepository
-        type_map = {"in": ScopeType.IN_SCOPE, "out": ScopeType.OUT_OF_SCOPE,
-                    "info": ScopeType.INFORMATIONAL}
-        if req.scope_type not in type_map:
-            raise HTTPException(400, "scope_type must be in/out/info")
-        pattern = req.pattern.strip()
-        if not pattern:
-            raise HTTPException(400, "pattern is required")
         ScopeRepository(db).add(ScopeEntry(
-            target_id=tid, pattern=pattern, scope_type=type_map[req.scope_type], notes=req.notes))
+            target_id=tid, pattern=pattern, scope_type=ScopeType(stype), notes=notes.strip()))
+
+    def _no_widening(stype: str) -> None:
+        # Tightening scope mid-job is allowed (a new out-of-scope rule takes effect on the next
+        # request, which is how you stop a running job from touching a host). Widening is not.
+        if hub.running and stype != "out_of_scope":
+            job = hub.state["job"]
+            raise HTTPException(409, f"Can't widen scope while a {job} job is running. "
+                                     "You can still add out-of-scope rules.")
+
+    @app.post("/api/scope")
+    async def scope_add(req: ScopeReq):
+        stype = _scope_type(req.scope_type)
+        _no_widening(stype)
+        ws, db = _active_db()
+        tid = _target(db)["id"]
+        v = _valid_pattern(req.pattern)
+        if db["scope"].count_where("target_id = ? AND pattern = ?", [tid, v["pattern"]]):
+            raise HTTPException(409, f"{v['pattern']} is already a rule. Edit it instead.")
+        _add_rule(db, tid, v["pattern"], stype, req.notes)
         pin_policy(db, tid, ws)   # later requests in this workspace see the new rule
-        return {"added": pattern}
+        return {"added": v["pattern"], "kind": v["kind"]}
+
+    @app.post("/api/scope/bulk")
+    async def scope_bulk(req: ScopeBulkReq):
+        """Add many rules from a pasted list. Bad or duplicate lines are skipped with a reason."""
+        stype = _scope_type(req.scope_type)
+        _no_widening(stype)
+        ws, db = _active_db()
+        tid = _target(db)["id"]
+        items = _split_targets(req.text)
+        if not items:
+            raise HTTPException(400, "Paste at least one domain, wildcard, IP, CIDR range or URL.")
+        if len(items) > _MAX_BULK:
+            raise HTTPException(
+                400, f"That's {len(items)} entries; add at most {_MAX_BULK} at a time.")
+        existing = {r["pattern"] for r in db["scope"].rows_where("target_id = ?", [tid])}
+        added, skipped = [], []
+        for item in items:
+            try:
+                v = guard.validate_pattern(item)
+            except ValueError as e:
+                skipped.append({"pattern": item, "reason": str(e)})
+                continue
+            if v["pattern"] in existing:
+                skipped.append({"pattern": item, "reason": "already a rule"})
+                continue
+            _add_rule(db, tid, v["pattern"], stype, req.notes)
+            existing.add(v["pattern"])
+            added.append(v["pattern"])
+        if added:
+            pin_policy(db, tid, ws)
+        return {"added": added, "skipped": skipped}
+
+    @app.patch("/api/scope/{rule_id}")
+    async def scope_edit(rule_id: str, req: ScopeEditReq):
+        _no_job_running("edit scope rules")
+        ws, db = _active_db()
+        tid = _target(db)["id"]
+        rows = list(db["scope"].rows_where("id = ? AND target_id = ?", [rule_id, tid]))
+        if not rows:
+            raise HTTPException(404, "Rule not found.")
+        changes = {}
+        if req.pattern is not None:
+            v = _valid_pattern(req.pattern)
+            if v["pattern"] != rows[0]["pattern"] and db["scope"].count_where(
+                    "target_id = ? AND pattern = ?", [tid, v["pattern"]]):
+                raise HTTPException(409, f"{v['pattern']} is already a rule.")
+            changes["pattern"] = v["pattern"]
+        if req.scope_type is not None:
+            changes["scope_type"] = _scope_type(req.scope_type)
+        if req.notes is not None:
+            changes["notes"] = req.notes.strip()
+        if changes:
+            db["scope"].update(rule_id, changes)
+            pin_policy(db, tid, ws)
+        return dict(db["scope"].get(rule_id))
 
     @app.delete("/api/scope")
     async def scope_remove(pattern: str):
         ws, db = _active_db()
         tid = _target(db)["id"]
+        rows = list(db["scope"].rows_where("target_id = ? AND pattern = ?", [tid, pattern]))
+        if hub.running and any(r["scope_type"] == "out_of_scope" for r in rows):
+            job = hub.state["job"]
+            raise HTTPException(409, f"Can't remove an out-of-scope rule while a {job} "
+                                     "job is running.")
         from ..storage.targets import ScopeRepository
         ScopeRepository(db).remove(tid, pattern)
         pin_policy(db, tid, ws)
         return {"removed": pattern}
+
+    # ---- scope import (HackerOne / Bugcrowd) ----
+    @app.post("/api/import/preview")
+    async def import_preview(req: ImportPreviewReq):
+        """Parse a program's scope into a review list. Saves nothing.
+
+        API credentials come in this request body only: they go to the platform's API host through
+        guard.platform_client() and are never stored, logged or echoed back.
+        """
+        import os
+
+        from .. import scope_import as si
+        if req.platform not in ("hackerone", "bugcrowd"):
+            raise HTTPException(400, "platform must be hackerone or bugcrowd")
+        ws, db = _active_db()
+        tid = _target(db)["id"]
+        try:
+            if req.mode == "api":
+                if req.platform == "hackerone":
+                    user = req.username or os.environ.get("HACKERONE_API_USERNAME", "")
+                    tok = req.token or os.environ.get("HACKERONE_API_TOKEN", "")
+                    if not (req.handle and user and tok):
+                        raise HTTPException(400, "Enter the program handle, your API username "
+                                                 "and your API token.")
+                    res = await si.fetch_hackerone(req.handle, user, tok)
+                else:
+                    tok = req.token or os.environ.get("BUGCROWD_API_TOKEN", "")
+                    if not (req.handle and tok):
+                        raise HTTPException(400, "Enter the engagement code and your API token.")
+                    region = "eu" if req.region == "eu" else "us"
+                    res = await si.fetch_bugcrowd(req.handle, tok, region)
+            elif req.mode == "paste":
+                if len(req.text) > 5_000_000:
+                    raise HTTPException(400, "That export is over 5 MB.")
+                res = si.parse_text(req.platform, req.text)
+            else:
+                raise HTTPException(400, "mode must be api or paste")
+        except si.ScopeImportError as e:
+            raise HTTPException(502, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        existing = {r["pattern"]: _TYPE_SHORT.get(r["scope_type"], "")
+                    for r in db["scope"].rows_where("target_id = ?", [tid])}
+        res.items = si.classify(res.items, req.platform, existing)
+        out = res.to_dict()
+        out["program"]["policy"] = (out["program"].get("policy") or "")[:20000]
+        return out
+
+    @app.post("/api/import/apply")
+    async def import_apply(req: ImportApplyReq):
+        """Save the rules the user ticked on the review screen. Same validation as any rule."""
+        if any(i.action == "in" for i in req.items):
+            _no_widening("in_scope")
+        ws, db = _active_db()
+        tid = _target(db)["id"]
+        if len(req.items) > 2000:
+            raise HTTPException(400, "Import at most 2000 rules at a time.")
+        existing = {r["pattern"] for r in db["scope"].rows_where("target_id = ?", [tid])}
+        src = {"hackerone": "HackerOne", "bugcrowd": "Bugcrowd"}.get(req.platform, "import")
+        tag = f"{src} {req.program}".strip()[:80]
+        added, skipped = [], []
+        # out-of-scope first, so a block is in place before the matching allow rules
+        for it in sorted(req.items, key=lambda i: i.action != "out"):
+            if it.action not in ("in", "out"):
+                skipped.append({"pattern": it.pattern, "reason": "not a rule"})
+                continue
+            try:
+                v = guard.validate_pattern(it.pattern)
+            except ValueError as e:
+                skipped.append({"pattern": it.pattern, "reason": str(e)})
+                continue
+            if v["pattern"] in existing:
+                skipped.append({"pattern": v["pattern"], "reason": "already a rule"})
+                continue
+            note = f"{tag} · {it.note}" if it.note else tag
+            _add_rule(db, tid, v["pattern"], _TYPE_MAP[it.action], note[:200])
+            existing.add(v["pattern"])
+            added.append({"pattern": v["pattern"], "action": it.action})
+        if added:
+            pin_policy(db, tid, ws)
+        return {"added": added, "skipped": skipped}
 
     # ---- read: data tables ----
     @app.get("/api/subdomains")

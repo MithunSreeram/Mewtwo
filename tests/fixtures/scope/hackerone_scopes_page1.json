@@ -1,0 +1,213 @@
+{
+ "data": [
+  {
+   "id": "1001",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "URL",
+    "asset_identifier": "acme.test",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": "Our main web site. Most user inputs live here.",
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": "high",
+    "integrity_requirement": "high",
+    "availability_requirement": "high"
+   }
+  },
+  {
+   "id": "1002",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "URL",
+    "asset_identifier": "api.acme.test",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": null,
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": "high",
+    "integrity_requirement": "high",
+    "availability_requirement": "high"
+   }
+  },
+  {
+   "id": "1003",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "URL",
+    "asset_identifier": "enterprise.acme.test",
+    "eligible_for_bounty": false,
+    "eligible_for_submission": false,
+    "instruction": "Marketing site, commonly confused with the product.",
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1004",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "URL",
+    "asset_identifier": "*.internal-acme.test",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": "Subdomains under *.internal-acme.test provide internal services.",
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1005",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "URL",
+    "asset_identifier": "*.pages.acme.test",
+    "eligible_for_bounty": false,
+    "eligible_for_submission": false,
+    "instruction": "Individual sites hosted on Acme Pages are out of scope.",
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1006",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "WILDCARD",
+    "asset_identifier": "*.acme.test",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": "Subdomains that resolve to a third-party host are out of scope.",
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1007",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "URL",
+    "asset_identifier": "https://jobs.acme.test",
+    "eligible_for_bounty": false,
+    "eligible_for_submission": false,
+    "instruction": null,
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1008",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "CIDR",
+    "asset_identifier": "167.187.0.0/16",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": null,
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1009",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "CIDR",
+    "asset_identifier": "82.196.42.196/28",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": null,
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1010",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "DOWNLOADABLE_EXECUTABLES",
+    "asset_identifier": "Acme Desktop",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": "Open-source desktop app.",
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1011",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "HARDWARE",
+    "asset_identifier": "Acme Server",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": "On-premise version.",
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1012",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "APPLE_STORE_APP_ID",
+    "asset_identifier": "id635150066",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": null,
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": "not_defined",
+    "integrity_requirement": "not_defined",
+    "availability_requirement": "not_defined"
+   }
+  }
+ ],
+ "links": {
+  "self": "https://api.hackerone.com/v1/hackers/programs/acme/structured_scopes?page%5Bnumber%5D=1&page%5Bsize%5D=100",
+  "next": "https://api.hackerone.com/v1/hackers/programs/acme/structured_scopes?page%5Bnumber%5D=2&page%5Bsize%5D=100",
+  "last": "https://api.hackerone.com/v1/hackers/programs/acme/structured_scopes?page%5Bnumber%5D=2&page%5Bsize%5D=100"
+ }
+}

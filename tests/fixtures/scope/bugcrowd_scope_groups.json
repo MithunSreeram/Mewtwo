@@ -1,0 +1,34 @@
+{
+ "groups": [
+  {
+   "name": "In Scope Targets",
+   "in_scope": true,
+   "targets": [
+    {
+     "name": "*.shop.test",
+     "category": "website",
+     "uri": "https://*.shop.test"
+    },
+    {
+     "name": "Shop API",
+     "category": "api",
+     "uri": "https://api-prod.shop.test/"
+    },
+    {
+     "name": "Shop Android",
+     "category": "android",
+     "uri": "https://play.google.com/store/apps/details?id=test.shop.android"
+    }
+   ]
+  },
+  {
+   "name": "Out of Scope Targets",
+   "targets": [
+    {
+     "name": "erwin.shop.test",
+     "category": "website"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+{
+ "id": "9",
+ "type": "program",
+ "attributes": {
+  "handle": "acme",
+  "name": "Acme",
+  "currency": "usd",
+  "policy": "Please include the header X-Bug-Bounty: <your username> in every request. Automated tools must stay under 5 requests per second. Do not test third-party services.",
+  "submission_state": "open",
+  "state": "public_mode",
+  "offers_bounties": true
+ }
+}

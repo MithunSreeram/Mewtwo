@@ -16,7 +16,9 @@ Modules must never build their own ``httpx`` clients: use `client()` or `passive
 from __future__ import annotations
 
 import fnmatch
+import ipaddress
 import json
+import re
 import threading
 import time
 import urllib.request
@@ -35,6 +37,12 @@ PASSIVE_HOSTS = {
     "index.commoncrawl.org",
 }
 
+# Bug bounty platforms' own APIs, used only to import a program's published scope. Never targets.
+PLATFORM_HOSTS = {
+    "api.hackerone.com",
+    "hacker-api.bugcrowd.com",
+    "hacker-api.eu.bugcrowd.net",
+}
 DEFAULT_RATE = 5.0  # requests per second when the program sets none
 DEFAULT_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 
@@ -47,10 +55,27 @@ class OutOfScopeError(httpx.TransportError):
 # Scope rules
 # ---------------------------------------------------------------------------
 
+def _as_network(text: str):
+    """``10.0.0.0/24`` or ``2001:db8::/32`` as a network, else None (``1.2.3.4/api`` is a path)."""
+    if "/" not in text:
+        return None
+    addr, _, prefix = text.partition("/")
+    if not prefix.isdigit():
+        return None
+    try:
+        ipaddress.ip_address(addr)
+        return ipaddress.ip_network(text, strict=False)
+    except ValueError:
+        return None
+
+
 @dataclass(frozen=True)
 class Rule:
     """One scope pattern. Accepted forms:
-    ``example.com``, ``*.example.com``, ``example.com:8443``, ``example.com/api/*``, ``https://example.com/admin*``.
+
+    ``example.com``, ``*.example.com``, ``example.com:8443``, ``example.com/api/*``,
+    ``https://example.com/admin*``,
+    an IP (``203.0.113.7``) or a CIDR range (``203.0.113.0/24``, ``2001:db8::/32``).
     Without a port the rule matches any port; without a path it matches every path."""
 
     raw: str
@@ -58,6 +83,7 @@ class Rule:
     host: str
     port: int | None
     path: str
+    net: ipaddress.IPv4Network | ipaddress.IPv6Network | None = None
 
     @classmethod
     def parse(cls, pattern: str) -> "Rule":
@@ -67,10 +93,17 @@ class Rule:
         if "://" in text:
             scheme, text = text.split("://", 1)
             scheme = scheme.lower()
+        net = _as_network(text)
+        if net is not None:
+            return cls(raw, scheme, str(net), None, "*", net)
         hostport, _, path = text.partition("/")
         path = "/" + path if path else "*"
         host, port = hostport, None
-        if hostport.count(":") == 1:
+        if hostport.startswith("[") and "]" in hostport:          # [2001:db8::1]:8443
+            host, _, rest = hostport[1:].partition("]")
+            p = rest.lstrip(":")
+            port = int(p) if p.isdigit() else None
+        elif hostport.count(":") == 1:
             host, p = hostport.split(":")
             port = int(p) if p.isdigit() else None
         return cls(raw, scheme, host.lower(), port, path)
@@ -78,9 +111,16 @@ class Rule:
     def matches(self, url: str) -> bool:
         u = urlparse(url)
         host = (u.hostname or "").lower()
-        if not host or not fnmatch.fnmatchcase(host, self.host):
+        if not host:
             return False
         if self.scheme and u.scheme != self.scheme:
+            return False
+        if self.net is not None:
+            try:
+                return ipaddress.ip_address(host) in self.net
+            except ValueError:
+                return False   # a hostname never matches an IP range (no DNS lookups here)
+        if not fnmatch.fnmatchcase(host, self.host):
             return False
         if self.port is not None:
             port = u.port or (443 if u.scheme == "https" else 80)
@@ -89,6 +129,79 @@ class Rule:
         if self.path != "*":
             return fnmatch.fnmatchcase(u.path or "/", self.path)
         return True
+
+
+_HOST_CHARS = re.compile(r"^[a-z0-9*.-]+$")
+# Two-label public suffixes: "*.co.uk" is as broad as "*.com".
+_SHARED_SUFFIXES = {"co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "co.jp", "co.in",
+                    "co.nz", "co.za", "co.kr", "com.br", "com.cn", "com.mx", "com.sg", "com.tr",
+                    "com.hk", "com.tw"}
+
+
+def validate_pattern(pattern: str) -> dict:
+    """Check a scope pattern before it is saved. Returns ``{"pattern", "kind"}`` with the pattern
+    normalised (lower-case scheme and host, a lone trailing ``/`` dropped), or raises ValueError
+    with a reason a person can act on. Used by the CLI and the dashboard alike."""
+    raw = (pattern or "").strip()
+    if not raw:
+        raise ValueError("Enter a domain, wildcard, IP, CIDR range or URL.")
+    if any(c.isspace() for c in raw):
+        raise ValueError("A pattern can't contain spaces. Paste one per line to add several.")
+    text, scheme = raw, None
+    if "://" in text:
+        scheme, text = text.split("://", 1)
+        scheme = scheme.lower()
+        if scheme not in ("http", "https"):
+            raise ValueError("Only http:// and https:// URLs can be scope rules.")
+    net = _as_network(text)
+    if net is not None:
+        if net.prefixlen < (8 if net.version == 4 else 32):
+            raise ValueError(f"/{net.prefixlen} is far too broad for a scope rule.")
+        norm = (f"{scheme}://" if scheme else "") + str(net)
+        return {"pattern": norm, "kind": "cidr"}
+    hostport, slash, path = text.partition("/")
+    if slash and path == "":
+        slash = ""   # https://example.com/ means the whole site, same as https://example.com
+    if hostport.startswith("["):
+        host, _, rest = hostport[1:].partition("]")
+        port_s = rest[1:] if rest.startswith(":") else ""
+        if rest and not rest.startswith(":"):
+            raise ValueError("Write an IPv6 address with a port as [2001:db8::1]:8443.")
+    elif hostport.count(":") > 1:
+        host, port_s = hostport, ""
+    else:
+        host, _, port_s = hostport.partition(":")
+    host = host.lower()
+    if not host:
+        raise ValueError("The pattern needs a host, e.g. example.com.")
+    if hostport.count(":") == 1 or (hostport.startswith("[") and port_s):
+        if not port_s.isdigit() or not 0 < int(port_s) < 65536:
+            raise ValueError("The port must be a number from 1 to 65535.")
+    kind = "domain"
+    try:
+        ipaddress.ip_address(host)
+        kind = "ip"
+    except ValueError:
+        if not _HOST_CHARS.match(host):
+            raise ValueError("A host can only use letters, digits, dots, hyphens and * wildcards.")
+        if host.strip("*.") == "":
+            raise ValueError("That wildcard would match every host on the internet.")
+        if "*" in host:
+            kind = "wildcard"
+            concrete = [label for label in host.split(".") if label and "*" not in label]
+            if (len(concrete) < 2 and host.rstrip("*.").split(".")[-1] != "localhost") or \
+                    ".".join(concrete) in _SHARED_SUFFIXES:
+                raise ValueError(f"{host} is too broad (it could cover a whole top-level domain). "
+                                 "Use the program's own domain, e.g. *.example.com.")
+        if ".." in host or host.startswith(".") or host.endswith("."):
+            raise ValueError("That host has an empty label "
+                             "(two dots in a row, or a leading or trailing dot).")
+    if scheme or slash:
+        kind = "url"
+    host_out = f"[{host}]" if ":" in host else host
+    norm = ((f"{scheme}://" if scheme else "") + host_out
+            + (f":{port_s}" if port_s else "") + (f"/{path}" if slash else ""))
+    return {"pattern": norm, "kind": kind}
 
 
 @dataclass
@@ -105,7 +218,8 @@ class Scope:
             if r.matches(url):
                 return False, f"out of scope (rule: {r.raw})"
         if not self.allow:
-            return False, "no in-scope rules yet (add one: mewtwo scope add <pattern> --type in)"
+            return False, ("no in-scope rules yet "
+                           "(add one in the dashboard's Scope view or: mewtwo scope add <pattern>)")
         for r in self.allow:
             if r.matches(url):
                 return True, f"in scope (rule: {r.raw})"
@@ -221,10 +335,13 @@ def _proxy_for(url: httpx.URL) -> str | None:
 
 
 class GuardTransport(httpx.AsyncBaseTransport):
-    def __init__(self, pol: Policy, passive: bool = False, verify: bool = False):
+    def __init__(self, pol: Policy, passive: bool = False, verify: bool = False,
+                 hosts: set[str] | None = None, kind: str = "passive source"):
         self.pol = pol
         self.passive = passive
         self.verify = verify
+        self.hosts = hosts if hosts is not None else PASSIVE_HOSTS
+        self.kind = kind
         self._inner: dict[str | None, httpx.AsyncHTTPTransport] = {}
 
     def _transport(self, url: httpx.URL) -> httpx.AsyncHTTPTransport:
@@ -238,8 +355,8 @@ class GuardTransport(httpx.AsyncBaseTransport):
 
         url = str(request.url)
         if self.passive:
-            ok = (request.url.host or "").lower() in PASSIVE_HOSTS
-            reason = "passive source" if ok else "not an allowed passive source"
+            ok = (request.url.host or "").lower() in self.hosts
+            reason = self.kind if ok else f"not an allowed {self.kind}"
         else:
             ok, reason = self.pol.scope.check(url)
         if not ok:
@@ -291,4 +408,20 @@ def passive_client(*, timeout: float = 30.0, pol: Policy | None = None) -> httpx
         timeout=httpx.Timeout(timeout),
         follow_redirects=True,
         headers={"User-Agent": "mewtwo-recon"},
+    )
+
+
+def platform_client(*, timeout: float = 30.0, pol: Policy | None = None) -> httpx.AsyncClient:
+    """HTTP client for the bug bounty platforms' APIs (see PLATFORM_HOSTS), used to import scope.
+
+    Never reaches a target. Requests are logged like any other (the URL only, never headers, so an
+    API token is not written to the log) and ``--dry-run`` stops them too.
+    """
+    p = pol or policy()
+    return httpx.AsyncClient(
+        transport=GuardTransport(p, passive=True, verify=True, hosts=PLATFORM_HOSTS,
+                                 kind="platform API"),
+        timeout=httpx.Timeout(timeout),
+        follow_redirects=False,
+        headers={"User-Agent": "mewtwo-scope-import", "Accept": "application/json"},
     )
