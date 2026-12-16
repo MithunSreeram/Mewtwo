@@ -28,6 +28,8 @@
     <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol>
     <symbol id="i-crosshair" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M22 12h-4M6 12H2M12 6V2M12 22v-4"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-5-6-5M12 19h8"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
   </svg>
 
@@ -50,12 +52,20 @@
       <!-- command bar -->
       <header class="cmdbar" role="banner">
         <span class="crumb"><b>mewtwo</b><span class="sep">/</span></span>
-        <label class="ws-pick" for="ws-select"><span class="sr-only">Active workspace</span>
-          <select id="ws-select" class="input input-bare" aria-label="Active workspace"></select>
-        </label>
-        <button class="btn btn-icon btn-ghost" id="btn-new-ws" aria-label="Create a new workspace" title="New workspace">
-          <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
-        </button>
+        <div class="ws-pick" id="ws-pick">
+          <select id="ws-select" class="sr-only" tabindex="-1" aria-hidden="true"></select>
+          <button class="ws-trigger" id="ws-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="ws-menu" aria-label="Active workspace">
+            <span class="ws-glyph" aria-hidden="true"></span>
+            <span class="ws-name" id="ws-name-label">no workspace</span>
+            <span class="ws-count" id="ws-count"></span>
+            <svg class="icon ws-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+          </button>
+          <div class="ws-menu" id="ws-menu" hidden>
+            <div class="ws-menu-head">Workspaces</div>
+            <ul role="listbox" id="ws-list" aria-label="Workspaces"></ul>
+            <button class="ws-new" id="btn-new-ws"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New workspace</button>
+          </div>
+        </div>
         <span class="cmd-spacer"></span>
         <span id="scope-pill" class="pill" title="Scope guard"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span>scope</span></span>
         <span id="badge-ai" class="pill" title="AI features configured">AI</span>

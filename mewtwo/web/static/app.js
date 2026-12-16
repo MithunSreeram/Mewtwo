@@ -562,7 +562,72 @@ async function loadWorkspaces() {
     o.selected = w.active;
     sel.appendChild(o);
   }
+  renderWsMenu(list);
   return list;
+}
+
+// Workspace switcher: a styled trigger and menu that drive the hidden native select.
+let _wsList = [];
+function renderWsMenu(list) {
+  _wsList = list;
+  const active = list.find((w) => w.active) || list[0];
+  $("ws-name-label").textContent = active ? active.slug : "no workspace";
+  $("ws-count").textContent = active ? `${active.findings} findings` : "";
+  $("ws-trigger").querySelector(".ws-glyph").textContent = active ? active.slug.slice(0, 1) : "+";
+  $("ws-list").innerHTML = list.map((w, i) => `
+    <li class="ws-opt" role="option" id="ws-opt-${i}" data-slug="${esc(w.slug)}" aria-selected="${w === active}">
+      <span class="ws-glyph">${esc(w.slug.slice(0, 1))}</span><span>${esc(w.slug)}</span>
+      <span class="n">${esc(w.findings)}</span>${icon("check")}
+    </li>`).join("");
+  $("ws-list").querySelectorAll(".ws-opt").forEach((li) => {
+    li.addEventListener("click", () => pickWorkspace(li.dataset.slug));
+    li.addEventListener("mousemove", () => highlightWs(Number(li.id.split("-").pop())));
+  });
+}
+let _wsHl = -1;
+function highlightWs(i) {
+  const opts = $("ws-list").querySelectorAll(".ws-opt");
+  if (!opts.length) return;
+  _wsHl = (i + opts.length) % opts.length;
+  opts.forEach((o, j) => o.classList.toggle("hl", j === _wsHl));
+  $("ws-trigger").setAttribute("aria-activedescendant", `ws-opt-${_wsHl}`);
+  opts[_wsHl].scrollIntoView({ block: "nearest" });
+}
+function openWsMenu() {
+  $("ws-menu").hidden = false;
+  $("ws-trigger").setAttribute("aria-expanded", "true");
+  highlightWs(Math.max(0, _wsList.findIndex((w) => w.active)));
+}
+function closeWsMenu() {
+  $("ws-menu").hidden = true;
+  $("ws-trigger").setAttribute("aria-expanded", "false");
+  $("ws-trigger").removeAttribute("aria-activedescendant");
+}
+function pickWorkspace(slug) {
+  closeWsMenu();
+  $("ws-trigger").focus();
+  const sel = $("ws-select");
+  if (!slug || slug === sel.value) return;
+  sel.value = slug;
+  sel.dispatchEvent(new Event("change"));
+}
+function wireWsMenu() {
+  const trig = $("ws-trigger");
+  trig.addEventListener("click", () => ($("ws-menu").hidden ? openWsMenu() : closeWsMenu()));
+  trig.addEventListener("keydown", (e) => {
+    const open = !$("ws-menu").hidden;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) openWsMenu(); else highlightWs(_wsHl + (e.key === "ArrowDown" ? 1 : -1));
+    } else if ((e.key === "Enter" || e.key === " ") && open) {
+      e.preventDefault();
+      const li = $("ws-list").querySelectorAll(".ws-opt")[_wsHl];
+      if (li) pickWorkspace(li.dataset.slug);
+    } else if (e.key === "Escape" && open) {
+      e.stopPropagation(); closeWsMenu();
+    }
+  });
+  document.addEventListener("click", (e) => { if (!$("ws-pick").contains(e.target)) closeWsMenu(); });
 }
 
 let _lastFocus = null;
@@ -631,7 +696,7 @@ function wire() {
   $("ws-select").addEventListener("change", async (e) => {
     try { await api(`/api/workspaces/${encodeURIComponent(e.target.value)}/activate`, { method: "POST" }); }
     catch (err) { await loadWorkspaces().catch(() => {}); return toast(err.message, true); }
-    await loadStatus(); await loadTab(STATE.tab); loadGuard(); toast(`switched to ${e.target.value}`);
+    await loadWorkspaces(); await loadStatus(); await loadTab(STATE.tab); loadGuard(); toast(`switched to ${e.target.value}`);
   });
   $("btn-recon").addEventListener("click", () => triggerJob("recon"));
   $("btn-surface").addEventListener("click", () => triggerJob("surface"));
@@ -639,13 +704,14 @@ function wire() {
   $("log-clear").addEventListener("click", () => { $("log").innerHTML = ""; });
   $("drawer-close").addEventListener("click", closeDrawer);
   $("drawer-backdrop").addEventListener("click", closeDrawer);
-  $("btn-new-ws").addEventListener("click", openModal);
+  $("btn-new-ws").addEventListener("click", () => { closeWsMenu(); openModal(); });
+  wireWsMenu();
   $("ws-modal-close").addEventListener("click", closeModal);
   $("ws-cancel").addEventListener("click", closeModal);
   $("modal-backdrop").addEventListener("click", closeModal);
   $("ws-form").addEventListener("submit", submitWorkspace);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { closeDrawer(); closeModal(); }
+    if (e.key === "Escape") { closeWsMenu(); closeDrawer(); closeModal(); }
   });
 }
 

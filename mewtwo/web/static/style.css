@@ -34,7 +34,45 @@
 .crumb { font-family: var(--mono); font-size: var(--fs-md); color: var(--muted); display: inline-flex; gap: 6px; }
 .crumb b { color: var(--text); font-weight: 600; }
 .crumb .sep { color: var(--dim); }
-.ws-pick select { font-family: var(--mono); min-width: 170px; padding-left: 6px; }
+/* workspace switcher: custom trigger + menu over a hidden native select */
+.ws-pick { position: relative; }
+.ws-trigger {
+  display: inline-flex; align-items: center; gap: var(--s2); height: 34px; padding: 0 var(--s2) 0 6px; min-width: 200px;
+  border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--raise); color: var(--text); cursor: pointer;
+  font: 600 var(--fs-md)/1 var(--mono); transition: border-color .15s, box-shadow .15s, background .15s;
+}
+.ws-trigger:hover { border-color: var(--dim); background: var(--raise-2); }
+.ws-trigger:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.ws-trigger[aria-expanded="true"] { border-color: var(--accent-line); box-shadow: var(--glow); }
+.ws-glyph { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex: none;
+  background: var(--accent-soft); color: var(--accent); font: 700 11px/1 var(--mono); text-transform: uppercase;
+  box-shadow: inset 0 0 0 1px var(--accent-line); }
+.ws-name { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.ws-count { font: 500 var(--fs-xs)/1 var(--mono); color: var(--muted); padding: 3px 6px; border-radius: var(--r-pill); background: var(--raise-2); }
+.ws-count:empty { display: none; }
+.ws-chev { color: var(--muted); transition: transform .2s var(--ease); }
+.ws-trigger[aria-expanded="true"] .ws-chev { transform: rotate(180deg); color: var(--accent); }
+.ws-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; width: max(100%, 280px); padding: 6px;
+  background: var(--raise); border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: 0 18px 48px #000;
+  animation: menu-in .16s var(--ease);
+}
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px); } }
+.ws-menu-head { padding: 6px 8px 8px; font-size: var(--fs-xs); color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
+.ws-menu ul { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; }
+.ws-opt { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 16px; align-items: center; gap: var(--s2);
+  padding: 8px; border-radius: var(--r-md); cursor: pointer; font: 500 var(--fs-md)/1.2 var(--mono); color: var(--text); }
+.ws-opt .ws-glyph { width: 22px; height: 22px; background: var(--raise-2); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-2); }
+.ws-opt .n { font-size: var(--fs-xs); color: var(--muted); }
+.ws-opt .icon { width: 14px; height: 14px; color: var(--accent); visibility: hidden; }
+.ws-opt:hover, .ws-opt.hl { background: var(--raise-2); }
+.ws-opt.hl { box-shadow: inset 2px 0 0 var(--accent); }
+.ws-opt[aria-selected="true"] { color: var(--accent); }
+.ws-opt[aria-selected="true"] .ws-glyph { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.ws-opt[aria-selected="true"] .icon { visibility: visible; }
+.ws-new { display: flex; align-items: center; gap: var(--s2); width: 100%; margin-top: 6px; padding: 9px 8px; border: 0; border-top: 1px solid var(--line);
+  background: none; color: var(--muted); font: 500 var(--fs-md)/1 var(--font); cursor: pointer; border-radius: 0 0 var(--r-md) var(--r-md); }
+.ws-new:hover, .ws-new:focus-visible { color: var(--accent); background: var(--accent-soft); outline: none; }
 .cmd-spacer { flex: 1; }
 .conn { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--dim); padding-left: var(--s2); }
 .conn i { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
@@ -288,6 +326,8 @@ tr.blocked td:first-child { box-shadow: inset 2px 0 0 var(--crit); }
   .workarea { padding: var(--s4) var(--s3) var(--s6); }
   .cmdbar { padding: var(--s2) var(--s3); }
   .crumb { display: none; }
+  .ws-trigger { min-width: 0; }
+  .ws-name { max-width: 120px; }
   .view-head h1 { font-size: var(--fs-xl); }
   .drawer-body .facts { grid-template-columns: minmax(0, 1fr); }
 }
