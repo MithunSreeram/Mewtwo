@@ -316,6 +316,24 @@ mewtwo ai ask "What attack chains could link these findings?" --stream
 
 ---
 
+### 9. Web dashboard (localhost)
+
+```bash
+pip install -e ".[web]"
+mewtwo serve                 # → http://127.0.0.1:8000
+mewtwo --dry-run serve       # same, but jobs send nothing to the target
+```
+
+A dashboard bound to `127.0.0.1`: the engagement workflow, live stats, Subdomains, URLs, Tech, JS Secrets,
+Attack Surface, Findings (filter, search, detail drawer), a Scope editor and a Requests tab with the scope
+guard's log. Recon, surface map and hunt run as background jobs with live output. Jobs use the same runners
+as the CLI, so every request goes through the scope guard below; set the rate and required headers with
+`mewtwo program set`. The dashboard has no login: keep the localhost bind and use an SSH tunnel to reach it
+from another machine (see `docs/deployment.md`). On Windows, `scripts/mewtwo-serve.bat` starts it from the
+project's `.venv` without activating it.
+
+---
+
 ## Environment Variables
 
 | Variable | Description |
@@ -351,6 +369,7 @@ mewtwo/
 ├── models/                 # Pydantic data models
 ├── storage/                # Repository pattern (DB access)
 ├── utils/                  # Console, HTTP, process helpers
+├── web/                    # mewtwo serve: FastAPI dashboard + static UI
 └── modules/
     ├── ai/                 # Anthropic SDK client + prompts + tools
     ├── recon/              # Subdomain enum, crawl, tech, ports, JS

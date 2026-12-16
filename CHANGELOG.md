@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.4.0 — web dashboard on v1 (16 Dec 2026)
+### Added
+- **`mewtwo serve`: local web dashboard** (`pip install -e ".[web]"`), ported from the October branch onto
+  v1. Overview with the engagement workflow, Subdomains, URLs, Tech, JS Secrets, Attack Surface, Findings
+  (severity filter, search, detail drawer), a Scope editor, and a new **Requests** tab showing the scope
+  guard's log (sent / blocked / dry-run). Recon, surface map and hunt run as background jobs with their
+  console output streamed live.
+- **Every dashboard job goes through the scope guard.** Jobs call the same runners as the CLI; each job pins
+  the guard to the active workspace's current scope and program rules, workspace switches are refused while a
+  job runs, and `mewtwo --dry-run serve` dry-runs every job. The sidebar shows what the guard will enforce.
+- Browser hardening: Host allowlist (DNS rebinding), loopback-only clients, CSRF header + Origin check on
+  state-changing requests, Origin check on the WebSocket, CSP / frame / nosniff headers. See `docs/deployment.md`.
+- `python -m mewtwo` and `scripts/mewtwo-serve.{sh,bat,ps1}` launchers.
+
+### Not carried over from the October branch
+- Safety tiers, the per-run rate override, the "enforce scope" toggle and env-var auth: v1 has no tiers, the
+  rate and headers come from `mewtwo program set`, and scope is always enforced.
+- The October checks, nuclei, DNS intel, favicon hashing, param miner and its separate AI agent: they built
+  their own HTTP clients. Port them one at a time through `guard.client()` if you still want them.
+
 ## 1.3.0 — AI cost cascade + usage accounting (7 Dec 2026)
 ### Added
 - **Two-tier AI model cascade.** Judgment work (ideas, report summary, recon/surface analysis, attack
