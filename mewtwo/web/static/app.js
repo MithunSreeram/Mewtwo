@@ -446,7 +446,8 @@ async function renderScope(panel) {
     $("scope-add-btn").disabled = true;
     if (!p) { msg.innerHTML = ""; msg.className = "field-msg"; return; }
     try {
-      const v = await api(`/api/scope/validate?pattern=${encodeURIComponent(p)}`);
+      const block = segValue(panel, "scope-type") === "out" ? "&block=1" : "";
+      const v = await api(`/api/scope/validate?pattern=${encodeURIComponent(p)}${block}`);
       if (!v.ok) { msg.className = "field-msg bad"; msg.textContent = v.error; return; }
       if (v.duplicate) {
         msg.className = "field-msg warn";
@@ -460,6 +461,8 @@ async function renderScope(panel) {
     } catch (e) { msg.className = "field-msg bad"; msg.textContent = e.message; }
   }, 200);
   $("scope-pattern").addEventListener("input", check);
+  // an out-of-scope rule may be broader (e.g. */xmlrpc.php), so check again when the type changes
+  panel.querySelectorAll('input[name="scope-type"]').forEach((r) => r.addEventListener("change", check));
 
   const addRule = async (pattern, scope_type, notes) => {
     try {

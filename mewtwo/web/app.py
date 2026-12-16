@@ -195,9 +195,9 @@ def _scope_type(short: str) -> str:
     return _TYPE_MAP[short]
 
 
-def _valid_pattern(pattern: str) -> dict:
+def _valid_pattern(pattern: str, block: bool = False) -> dict:
     try:
-        return guard.validate_pattern(pattern)
+        return guard.validate_pattern(pattern, block=block)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -499,10 +499,11 @@ def create_app(allowed_hosts: list[str] | None = None, loopback_only: bool = Fal
         return [dict(r) for r in db["scope"].rows_where("target_id = ?", [tid])]
 
     @app.get("/api/scope/validate")
-    async def scope_validate(pattern: str = ""):
-        """Live check for the add-rule form: is this a pattern the guard understands?"""
+    async def scope_validate(pattern: str = "", block: bool = False):
+        """Live check for the add-rule form: is this a pattern the guard understands?
+        ``block`` is set when the form is adding an out-of-scope rule, which may be broader."""
         try:
-            v = guard.validate_pattern(pattern)
+            v = guard.validate_pattern(pattern, block=block)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         ws = config.active_workspace()
@@ -549,7 +550,7 @@ def create_app(allowed_hosts: list[str] | None = None, loopback_only: bool = Fal
         _no_widening(stype)
         ws, db = _active_db()
         tid = _target(db)["id"]
-        v = _valid_pattern(req.pattern)
+        v = _valid_pattern(req.pattern, block=stype == _TYPE_MAP["out"])
         if db["scope"].count_where("target_id = ? AND pattern = ?", [tid, v["pattern"]]):
             raise HTTPException(409, f"{v['pattern']} is already a rule. Edit it instead.")
         _add_rule(db, tid, v["pattern"], stype, req.notes)
@@ -573,7 +574,7 @@ def create_app(allowed_hosts: list[str] | None = None, loopback_only: bool = Fal
         added, skipped = [], []
         for item in items:
             try:
-                v = guard.validate_pattern(item)
+                v = guard.validate_pattern(item, block=stype == _TYPE_MAP["out"])
             except ValueError as e:
                 skipped.append({"pattern": item, "reason": str(e)})
                 continue
@@ -596,8 +597,13 @@ def create_app(allowed_hosts: list[str] | None = None, loopback_only: bool = Fal
         if not rows:
             raise HTTPException(404, "Rule not found.")
         changes = {}
+        new_type = _scope_type(req.scope_type) if req.scope_type is not None \
+            else rows[0]["scope_type"]
+        if req.pattern is None and req.scope_type is not None:
+            # a block may be broader than an allow rule (*/xmlrpc.php), so check it again as one
+            _valid_pattern(rows[0]["pattern"], block=new_type == _TYPE_MAP["out"])
         if req.pattern is not None:
-            v = _valid_pattern(req.pattern)
+            v = _valid_pattern(req.pattern, block=new_type == _TYPE_MAP["out"])
             if v["pattern"] != rows[0]["pattern"] and db["scope"].count_where(
                     "target_id = ? AND pattern = ?", [tid, v["pattern"]]):
                 raise HTTPException(409, f"{v['pattern']} is already a rule.")
@@ -691,7 +697,7 @@ def create_app(allowed_hosts: list[str] | None = None, loopback_only: bool = Fal
                 skipped.append({"pattern": it.pattern, "reason": "not a rule"})
                 continue
             try:
-                v = guard.validate_pattern(it.pattern)
+                v = guard.validate_pattern(it.pattern, block=it.action == "out")
             except ValueError as e:
                 skipped.append({"pattern": it.pattern, "reason": str(e)})
                 continue

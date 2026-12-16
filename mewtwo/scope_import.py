@@ -77,6 +77,12 @@ NOT_NETWORK = {
 }
 
 _PLACEHOLDER = re.compile(r"\{[^}]*\}")
+# "your-store.myshopify.com", "<your-tenant>.example.com", "[subdomain].example.com": a stand-in
+# for the tester's own account, not a host the program owns.
+_STAND_IN = re.compile(r"(^|[./])(your[-_]?[a-z0-9-]*|<[^>]*>|\[[^\]]*\]|xxx+)(\.|$)", re.I)
+_COMMENT = re.compile(r"\s*\([^()]*\)\s*$")   # "*.example.com (all subdomains)"
+_IP_RANGE = re.compile(r"^([0-9a-f.:]+)\s*-\s*([0-9a-f.:]+)$", re.I)
+_MAX_RANGE_NETS = 64
 
 
 @dataclass
@@ -215,7 +221,7 @@ def _bc_target(t: dict, in_scope: bool, group: str, bounty=None) -> list[ImportI
     cat = str(a.get("category") or a.get("type") or "").strip()
     name = str(a.get("name") or a.get("target") or "").strip()
     uri = str(a.get("uri") or "").strip()
-    ip = a.get("ip_address") or a.get("ip_addresses") or ""
+    ip = a.get("ip_address") or a.get("ip_addresses") or a.get("ipAddress") or ""
     desc = str(a.get("description") or "").strip()
     ips = (
         [str(x).strip() for x in ip if x]
@@ -245,10 +251,11 @@ def _bc_target(t: dict, in_scope: bool, group: str, bounty=None) -> list[ImportI
 
 def _group_in_scope(g: dict) -> bool:
     a = g.get("attributes") if isinstance(g.get("attributes"), dict) else g
-    if "in_scope" in a:
-        return bool(_truthy(a["in_scope"]))
-    name = str(a.get("name") or "").lower()
-    return not ("out of scope" in name or "out-of-scope" in name)
+    for key in ("in_scope", "inScope"):
+        if key in a:
+            return bool(_truthy(a[key]))
+    name = re.sub(r"[-_\s]+", " ", str(a.get("name") or "").lower())
+    return not ("out of scope" in name or "not in scope" in name)
 
 
 def parse_bugcrowd_json(data) -> list[ImportItem]:
@@ -286,7 +293,7 @@ def parse_bugcrowd_json(data) -> list[ImportItem]:
         if isinstance(node, dict):
             tl = node.get("targets")
             if isinstance(tl, list) and (
-                "in_scope" in node or "name" in node or "attributes" in node
+                "in_scope" in node or "inScope" in node or "name" in node or "attributes" in node
             ):
                 a = node.get("attributes") if isinstance(node.get("attributes"), dict) else node
                 for t in tl:
@@ -327,9 +334,47 @@ def bugcrowd_program(data) -> dict:
 
 
 def _clean(ident: str) -> str:
-    s = ident.strip().strip("`'\"<>")
+    s = ident.strip().strip("`'\"")
+    if s.startswith("<") and s.endswith(">"):
+        s = s[1:-1]
+    s = _COMMENT.sub("", s).strip()
     s = _PLACEHOLDER.sub("*", s)  # {placeholder}.example.com means any label
     return s
+
+
+def _looks_listed(part: str) -> bool:
+    """Could this piece of a comma or space separated list be a host, URL, IP or CIDR?"""
+    p = part.split("://", 1)[-1]
+    host = re.split(r"[/:?#]", p, maxsplit=1)[0].rstrip(".")
+    return bool(host) and ("." in host or ":" in p) and not any(c.isspace() for c in p)
+
+
+def _split_list(ident: str, asset_type: str) -> list[str]:
+    """'a.example.com, *.b.example.com' or '1.2.3.4 5.6.7.8' in one row: one item each.
+    Free text with a host in it ('Third party apps - *.example.com') stays one item."""
+    text = _COMMENT.sub("", ident.strip())
+    if asset_type in ("CIDR", "IP_ADDRESS"):
+        return [p for p in re.split(r"[,\s]+", text) if p]
+    parts = [p.strip() for p in re.split(r"\s*[,;]\s*|\s+", text) if p.strip()]
+    if len(parts) > 1 and all(_looks_listed(p) for p in parts):
+        return parts
+    return [ident]
+
+
+def _expand_range(text: str) -> list[str] | None:
+    """'10.0.0.1-10.0.0.20' as the CIDR blocks covering exactly that range, or None."""
+    m = _IP_RANGE.match(text.strip())
+    if not m:
+        return None
+    import ipaddress
+    try:
+        a, b = ipaddress.ip_address(m.group(1)), ipaddress.ip_address(m.group(2))
+        nets = list(ipaddress.summarize_address_range(min(a, b), max(a, b)))
+    except (ValueError, TypeError):
+        return None
+    if len(nets) > _MAX_RANGE_NETS or sum(n.num_addresses for n in nets) > 2**24:
+        return None   # wider than a /8: left for the user to read
+    return [str(n) for n in nets]
 
 
 def _web_type(it: ImportItem, platform: str) -> str:
@@ -344,6 +389,33 @@ def _web_type(it: ImportItem, platform: str) -> str:
     return "other"
 
 
+def _path_prefix(pattern: str, in_scope: bool) -> str:
+    """A URL listed with a path means that path and what's under it.
+
+    ``https://api.example.com/v2/`` in scope becomes ``…/v2/*``. Out of scope, any path becomes a
+    prefix (``example.com/forum`` -> ``example.com/forum*``), so ``/forum/thread/1`` is blocked too;
+    a block that is a little broad is safe, one that is too narrow lets requests through. An
+    in-scope path without a trailing slash stays exact, the narrower reading."""
+    rest = pattern.split("://", 1)[-1]
+    if "/" not in rest:
+        return pattern
+    path = rest.split("/", 1)[1]
+    if not path or path.endswith("*"):
+        return pattern
+    if not in_scope:
+        return pattern.rstrip("/") + "*"
+    if path.endswith("/"):
+        return pattern + "*"
+    return pattern
+
+
+def _partial_wildcard(candidate: str) -> str:
+    """'*ubereats.com' -> 'ubereats.com': a wildcard glued to the domain's first label."""
+    host = re.split(r"[/:?#]", candidate.split("://", 1)[-1], maxsplit=1)[0].lower()
+    m = re.match(r"^\*+([a-z0-9][a-z0-9-]*\.[a-z0-9.-]+)$", host)
+    return m.group(1) if m else ""
+
+
 def classify(
     items: list[ImportItem], platform: str, existing: dict[str, str] | None = None
 ) -> list[ImportItem]:
@@ -352,14 +424,18 @@ def classify(
     ever narrows what the guard sends); in-scope ones only for network asset types."""
     existing = existing or {}
     expanded: list[ImportItem] = []
-    for it in items:  # "1.2.3.4, 5.6.7.8" in one CIDR row
-        parts = (
-            [p for p in re.split(r"[,\s]+", it.identifier) if p]
-            if it.asset_type in ("CIDR", "IP_ADDRESS")
-            else [it.identifier]
-        )
+    for it in items:  # "a.example.com, b.example.com" or "1.2.3.4 5.6.7.8" in one row
+        if _web_type(it, platform) == "not_network":
+            parts = [it.identifier]
+        else:
+            parts = _split_list(it.identifier, it.asset_type)
         for p in parts or [""]:
-            expanded.append(ImportItem(**{**asdict(it), "identifier": p}))
+            nets = _expand_range(p)
+            for q in nets or [p]:
+                row = ImportItem(**{**asdict(it), "identifier": q})
+                if nets:
+                    row.note = f"From the range {p}."
+                expanded.append(row)
 
     seen: dict[str, ImportItem] = {}
     for it in expanded:
@@ -380,8 +456,21 @@ def classify(
         candidate = raw
         if not it.in_scope and "://" in candidate:
             candidate = candidate.split("://", 1)[1]  # block every scheme, not only the one listed
+        if _STAND_IN.search(candidate.split("://", 1)[-1].split("/", 1)[0]):
+            it.note = (
+                "Looks like a stand-in for your own account or test instance, not a real host. "
+                "Add your own one by hand once you've set it up."
+            )
+            continue
+        host = re.split(r"[/:?#]", candidate.split("://", 1)[-1], maxsplit=1)[0].rstrip(".")
+        if host != "*" and "." not in host and ":" not in candidate.split("://", 1)[-1]:
+            it.note = (
+                f"Listed as {it.asset_type or 'other'} on the platform. "
+                f"'{it.identifier}' isn't a host name, so read the instruction."
+            )
+            continue
         try:
-            v = guard.validate_pattern(candidate)
+            v = guard.validate_pattern(candidate, block=not it.in_scope)
         except ValueError as e:
             it.note = (
                 (
@@ -392,8 +481,22 @@ def classify(
                 if kind == "other"
                 else f"Not added: {e}"
             )
+            if it.in_scope and _partial_wildcard(candidate):
+                base = _partial_wildcard(candidate)
+                it.note = (
+                    f"Not added: '{it.identifier}' would also match other people's domains "
+                    f"(e.g. evil{base}). If you may test {base} and its subdomains, "
+                    f"add {base} and *.{base} by hand."
+                )
+            elif it.in_scope and re.search(r"\.\*$", candidate.split("/", 1)[0]):
+                it.note = (
+                    f"Not added: '{it.identifier}' means every top-level domain. Add the ones "
+                    "the program lists (e.g. example.com, example.de) by hand."
+                )
             continue
-        it.pattern = v["pattern"]
+        it.pattern = _path_prefix(v["pattern"], it.in_scope)
+        if re.search(r"[?#]", candidate):
+            it.note = "Dropped the ?query or #fragment part, which a scope rule can't match on."
         if it.in_scope and kind != "web":
             it.note = (
                 f"Listed as {it.asset_type or 'other'} on the platform. Read the instruction and "
@@ -402,20 +505,26 @@ def classify(
             continue
         it.action = "in" if it.in_scope else "out"
         if it.action == "in" and it.bounty is False:
-            it.note = "In scope, but not eligible for a bounty."
-        prev = seen.get(it.pattern)
+            no_bounty = "In scope, but not eligible for a bounty."
+            it.note = f"{no_bounty} {it.note}".strip()
+        # one key for every scheme, and for "/v2/" and "/v2/*"
+        key = it.pattern.split("://", 1)[-1].rstrip("*/") or it.pattern
+        prev = seen.get(key)
         if prev is not None:
             if prev.action == "in" and it.action == "out":
                 prev.action, prev.note = (
                     "skip",
                     "Also listed as out of scope, and out of scope wins.",
                 )
-                seen[it.pattern] = it
+                seen[key] = it
+            elif prev.action == "out" and it.action == "in":
+                it.action, it.note = "skip", "Also listed as out of scope, and out of scope wins."
+                continue
             else:
                 it.action, it.note = "skip", "Listed twice."
                 continue
         else:
-            seen[it.pattern] = it
+            seen[key] = it
         if it.pattern in existing:
             it.existing = existing[it.pattern]
             it.action, it.note = "skip", f"Already a rule ({existing[it.pattern]})."

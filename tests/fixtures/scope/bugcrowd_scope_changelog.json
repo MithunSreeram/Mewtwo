@@ -1,0 +1,29 @@
+{
+  "data": {
+    "scope": [
+      {
+        "name": "In Scope Targets",
+        "targets": [
+          {"name": "*.acme.test", "uri": "", "category": "website", "description": "Main site and subdomains"},
+          {"name": "api.acme.test", "uri": "https://api.acme.test/v2/", "category": "api"},
+          {"name": "Acme Android", "uri": "https://play.google.test/store/apps/details?id=test.acme", "category": "android"},
+          {"name": "Acme Desktop", "uri": "", "category": "executable"},
+          {"name": "{tenant}.saas.acme.test", "uri": "", "category": "website"},
+          {"name": "your-instance.hosted.acme.test", "uri": "", "category": "website"},
+          {"name": "Office network", "category": "network", "ipAddress": "198.51.100.0/24, 203.0.113.5"},
+          {"name": "help.acme.test, docs.acme.test", "uri": "", "category": "website"},
+          {"name": "Everything else on our infrastructure", "uri": "", "category": "other"}
+        ]
+      },
+      {
+        "name": "Out of Scope Targets",
+        "targets": [
+          {"name": "blog.acme.test", "uri": "https://blog.acme.test", "category": "website"},
+          {"name": "*legacy.acme.test", "uri": "", "category": "website"},
+          {"name": "Third-party services", "uri": "", "category": "other"},
+          {"name": "api.acme.test", "uri": "https://api.acme.test/v2/", "category": "api"}
+        ]
+      }
+    ]
+  }
+}

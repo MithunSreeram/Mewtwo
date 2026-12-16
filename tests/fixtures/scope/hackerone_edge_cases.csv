@@ -1,0 +1,26 @@
+identifier,asset_type,instruction,eligible_for_bounty,eligible_for_submission,availability_requirement,confidentiality_requirement,integrity_requirement,max_severity,system_tags,created_at,updated_at
+"oldbrand.test,*.oldbrand.test",WILDCARD,Acquired brand. Not in scope.,false,false,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+"shop.partner.test,store.acme.test",URL,Run by a partner.,false,false,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+*/xmlrpc.php,OTHER,XML-RPC on any site is out of scope.,false,false,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+your-store.acme.test,URL,Create your own store to test.,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+Other,OTHER,Anything not listed.,false,false,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+Teabrand,OTHER,A retail brand of ours. Not in scope.,false,false,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+*eats.acme.test,OTHER,Delivery apps.,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+*solutions.acme.test,OTHER,Run by a vendor.,false,false,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+status.*.acme.test,URL,Status pages.,false,false,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+http://dev*.games.test,WILDCARD,Developer builds.,false,false,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+https://*.usercontent.acme.test/,URL,,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+api.acme.test.,URL,,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+*.cloud.acme.test (all subdomains),WILDCARD,,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+münchen.acme.test,URL,,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+app.acme.test/api?version=2,URL,,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+http://portal.acme.test/app#/home,URL,,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+192.0.2.10-192.0.2.20,CIDR,,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+acme.*,WILDCARD,All our country sites.,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+Third party apps - *.acme.test,OTHER,,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+"https://github.com/acme/*, https://github.com/acme-labs/*",SOURCE_CODE,,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+github.com/acme-retired,SOURCE_CODE,,false,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+https://acme.atlassian.test/jira/dashboard,URL,Our tracker. Not in scope.,false,false,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+*.games.test,WILDCARD,Disclosure only.,false,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+id635150066,APPLE_STORE_APP_ID,,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z
+acme.id,GOOGLE_PLAY_APP_ID,,true,true,,,,critical,,2024-01-10T00:00:00Z,2024-01-10T00:00:00Z

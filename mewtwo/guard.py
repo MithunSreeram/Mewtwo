@@ -138,10 +138,26 @@ _SHARED_SUFFIXES = {"co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "c
                     "com.hk", "com.tw"}
 
 
-def validate_pattern(pattern: str) -> dict:
+def _idna(host: str) -> str:
+    """``münchen.example`` as ``xn--mnchen-3ya.example``: the form a URL's host arrives in."""
+    if host.isascii():
+        return host
+    try:
+        return ".".join(lbl if lbl.isascii() else lbl.encode("idna").decode("ascii")
+                        for lbl in host.split("."))
+    except UnicodeError:
+        raise ValueError("That host has characters that can't be written as a domain name.")
+
+
+def validate_pattern(pattern: str, block: bool = False) -> dict:
     """Check a scope pattern before it is saved. Returns ``{"pattern", "kind"}`` with the pattern
-    normalised (lower-case scheme and host, a lone trailing ``/`` dropped), or raises ValueError
-    with a reason a person can act on. Used by the CLI and the dashboard alike."""
+    normalised (lower-case scheme and host, unicode hosts in punycode, a trailing dot on the host,
+    a ``?query`` or ``#fragment`` and a lone trailing ``/`` dropped), or raises ValueError with a
+    reason a person can act on. Used by the CLI and the dashboard alike.
+
+    ``block=True`` is for out-of-scope rules. A block only ever narrows what the guard sends, so it
+    may be broader than an allow rule: ``*ubereats.com``, ``example.*``, or ``*/xmlrpc.php``
+    (that path on every host)."""
     raw = (pattern or "").strip()
     if not raw:
         raise ValueError("Enter a domain, wildcard, IP, CIDR range or URL.")
@@ -159,6 +175,9 @@ def validate_pattern(pattern: str) -> dict:
             raise ValueError(f"/{net.prefixlen} is far too broad for a scope rule.")
         norm = (f"{scheme}://" if scheme else "") + str(net)
         return {"pattern": norm, "kind": "cidr"}
+    head = re.split(r"[?#]", text, maxsplit=1)[0]
+    if head != text and ("/" in head or "." in head):
+        text = head   # a rule's ?query or #fragment never matches, so drop it
     hostport, slash, path = text.partition("/")
     if slash and path == "":
         slash = ""   # https://example.com/ means the whole site, same as https://example.com
@@ -172,6 +191,9 @@ def validate_pattern(pattern: str) -> dict:
     else:
         host, _, port_s = hostport.partition(":")
     host = host.lower()
+    if host.endswith(".") and host.rstrip(".") and not host.endswith(".."):
+        host = host[:-1]   # example.com. is the fully qualified form of example.com
+    host = _idna(host)
     if not host:
         raise ValueError("The pattern needs a host, e.g. example.com.")
     if hostport.count(":") == 1 or (hostport.startswith("[") and port_s):
@@ -184,9 +206,16 @@ def validate_pattern(pattern: str) -> dict:
     except ValueError:
         if not _HOST_CHARS.match(host):
             raise ValueError("A host can only use letters, digits, dots, hyphens and * wildcards.")
+        if re.search(r"(^|\.)[0-9-]+$", host) and host != "localhost":
+            raise ValueError("That isn't an IP address or a host name. Write an IP range as CIDR "
+                             "blocks, e.g. 192.0.2.0/24.")
         if host.strip("*.") == "":
+            if block and host == "*" and slash and path.strip("*/"):
+                return {"pattern": f"*/{path}", "kind": "url"}
             raise ValueError("That wildcard would match every host on the internet.")
-        if "*" in host:
+        if "*" in host and block:
+            kind = "wildcard"
+        elif "*" in host:
             kind = "wildcard"
             concrete = [label for label in host.split(".") if label and "*" not in label]
             if (len(concrete) < 2 and host.rstrip("*.").split(".")[-1] != "localhost") or \

@@ -238,7 +238,7 @@ def scope_add(pattern, scope_type, notes):
     from .guard import validate_pattern
 
     try:
-        pattern = validate_pattern(pattern)["pattern"]
+        pattern = validate_pattern(pattern, block=scope_type == "out")["pattern"]
     except ValueError as e:
         error(str(e))
         raise SystemExit(1)

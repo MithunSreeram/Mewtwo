@@ -80,6 +80,8 @@ def test_valid_patterns(pattern, expected, kind):
         "example.com:abc",
         "ex?mple.com",
         "a..example.com",
+        "1.0.0.0-200.0.0.0",
+        "999.1.1.1",
     ],
 )
 def test_invalid_patterns(pattern):
@@ -607,3 +609,145 @@ def test_page_has_setup_views(c):
                  "/api/scope/bulk", "/api/scope/validate"):
         assert name in js
     assert "mewtwo program set" not in js   # setup no longer points at the terminal
+
+
+# --------------------------------------------------------------------------- real-world edge cases
+# From running the importer over 27 public HackerOne programs' published scopes; see
+# tests/fixtures/scope/README.md.
+
+
+@pytest.mark.parametrize(
+    "pattern,expected",
+    [
+        ("example.com.", "example.com"),
+        ("*.example.com.", "*.example.com"),
+        ("münchen.example", "xn--mnchen-3ya.example"),
+        ("example.com/api?x=1", "example.com/api"),
+        ("http://example.com/app#/home", "http://example.com/app"),
+        ("https://*.usercontent.example.com/", "https://*.usercontent.example.com"),
+    ],
+)
+def test_patterns_are_normalised(pattern, expected):
+    assert guard.validate_pattern(pattern)["pattern"] == expected
+
+
+@pytest.mark.parametrize(
+    "pattern", ["*/xmlrpc.php", "*example.com", "example.*", "*legacy.example"])
+def test_blocks_may_be_broader_than_allow_rules(pattern):
+    with pytest.raises(ValueError):
+        guard.validate_pattern(pattern)
+    assert guard.validate_pattern(pattern, block=True)["pattern"] == pattern
+
+
+@pytest.mark.parametrize("pattern", ["*", "*.*", "*/", "a..example.com", "ftp://example.com"])
+def test_blocks_still_need_a_real_pattern(pattern):
+    with pytest.raises(ValueError):
+        guard.validate_pattern(pattern, block=True)
+
+
+def _edge(platform="hackerone"):
+    if platform == "hackerone":
+        items = si.parse_hackerone_csv((FIX / "hackerone_edge_cases.csv").read_text())
+    else:
+        items = si.parse_bugcrowd_json(
+            json.loads((FIX / "bugcrowd_scope_changelog.json").read_text()))
+    return si.classify(items, platform)
+
+
+def test_hackerone_edge_cases_become_the_right_rules():
+    items = _edge()
+    got = {(i.action, i.pattern) for i in items}
+    assert {
+        # comma separated lists, one rule each
+        ("out", "oldbrand.test"), ("out", "*.oldbrand.test"),
+        ("out", "shop.partner.test"), ("out", "store.acme.test"),
+        # a path blocked on every host, and a blocked path covers what's under it
+        ("out", "*/xmlrpc.php*"), ("out", "acme.atlassian.test/jira/dashboard*"),
+        # blocks keep their odd wildcards and lose their scheme
+        ("out", "*solutions.acme.test"), ("out", "status.*.acme.test"), ("out", "dev*.games.test"),
+        # tidied allow rules
+        ("in", "https://*.usercontent.acme.test"), ("in", "api.acme.test"),
+        ("in", "*.cloud.acme.test"), ("in", "xn--mnchen-3ya.acme.test"),
+        ("in", "app.acme.test/api"), ("in", "http://portal.acme.test/app"),
+        # an IP range as the CIDR blocks that cover exactly it
+        ("in", "192.0.2.10/31"), ("in", "192.0.2.12/30"), ("in", "192.0.2.16/30"),
+        ("in", "192.0.2.20/32"),
+    } <= got
+    by = {i.identifier: i for i in items}
+    for ident in ("your-store.acme.test", "Other", "Teabrand", "acme.*", "*eats.acme.test",
+                  "Third party apps - *.acme.test", "github.com/acme-retired", "acme.id",
+                  "id635150066"):
+        assert by[ident].action == "skip", ident
+    assert "stand-in" in by["your-store.acme.test"].note
+    assert "isn't a host name" in by["Teabrand"].note
+    assert "every top-level domain" in by["acme.*"].note
+    assert "query" in by["app.acme.test/api?version=2"].note
+    assert "not eligible for a bounty" in by["*.games.test"].note
+    # source code lists stay one listed item
+    assert sum(1 for i in items if i.asset_type == "SOURCE_CODE") == 2
+
+
+def test_partial_wildcards_in_scope_explain_the_risk():
+    it = si.classify([si.ImportItem("*acmeeats.test", "WILDCARD")], "hackerone")[0]
+    assert it.action == "skip" and "evilacmeeats.test" in it.note
+    assert "*.acmeeats.test" in it.note
+    # glued to a label under the program's own domain, it stays inside that domain
+    ok = si.classify([si.ImportItem("*eats.acme.test", "WILDCARD")], "hackerone")[0]
+    assert ok.action == "in" and ok.pattern == "*eats.acme.test"
+
+
+def test_long_ip_ranges_are_not_expanded():
+    items = si.classify([si.ImportItem("1.0.0.0-200.0.0.0", "CIDR")], "hackerone")
+    assert len(items) == 1 and items[0].action == "skip"
+    ten = si.classify([si.ImportItem("10.0.0.0-10.255.255.255", "CIDR")], "hackerone")
+    assert [(i.action, i.pattern) for i in ten] == [("in", "10.0.0.0/8")]
+
+
+def test_edge_case_rules_do_what_the_program_says():
+    items = _edge()
+    scope = guard.Scope.from_patterns([i.pattern for i in items if i.action == "in"],
+                                      [i.pattern for i in items if i.action == "out"])
+    assert scope.allows("https://api.acme.test/v1")
+    assert scope.allows("https://img.usercontent.acme.test/a.png")
+    assert not scope.allows("http://img.usercontent.acme.test/a.png")  # https only
+    assert scope.allows("http://192.0.2.15/")
+    assert not scope.allows("http://192.0.2.21/")
+    assert not scope.allows("https://acme.atlassian.test/jira/dashboard/view/1")
+    assert not scope.allows("https://oldbrand.test/")
+    assert scope.allows("https://app.acme.test/api")
+
+
+def test_bugcrowd_changelog_layout():
+    items = _edge("bugcrowd")
+    got = {(i.action, i.pattern) for i in items}
+    assert {
+        ("in", "*.acme.test"), ("in", "*.saas.acme.test"),
+        ("in", "198.51.100.0/24"), ("in", "203.0.113.5"),
+        ("in", "help.acme.test"), ("in", "docs.acme.test"),
+        ("out", "blog.acme.test"), ("out", "*legacy.acme.test"), ("out", "api.acme.test/v2*"),
+    } <= got
+    api = [i for i in items if "api.acme.test" in i.identifier]
+    # listed in and out of scope: out wins, even though only the in-scope one had a scheme
+    assert sorted(i.action for i in api) == ["out", "skip"]
+    by = {i.identifier: i for i in items}
+    assert by["your-instance.hosted.acme.test"].action == "skip"
+    assert by["Everything else on our infrastructure"].action == "skip"
+    assert by["Acme Desktop"].action == "skip"
+
+
+def test_out_of_scope_form_accepts_a_block_only_pattern(c):
+    ok = c.get("/api/scope/validate", params={"pattern": "*/xmlrpc.php", "block": "1"}).json()
+    assert ok["ok"] and ok["pattern"] == "*/xmlrpc.php"
+    assert not c.get("/api/scope/validate", params={"pattern": "*/xmlrpc.php"}).json()["ok"]
+    r = c.post("/api/scope", json={"pattern": "*/xmlrpc.php", "scope_type": "out"}, headers=W)
+    assert r.status_code == 200
+    bad = c.post("/api/scope", json={"pattern": "*example.test", "scope_type": "in"}, headers=W)
+    assert bad.status_code == 400
+    rule = next(x for x in c.get("/api/scope").json() if x["pattern"] == "*/xmlrpc.php")
+    # turning a block-only pattern into an allow rule is refused
+    flip = c.patch(f"/api/scope/{rule['id']}", json={"scope_type": "in"}, headers=W)
+    assert flip.status_code == 400
+    applied = c.post("/api/import/apply", json={"items": [
+        {"pattern": "*legacy.acme.test", "action": "out"},
+        {"pattern": "*legacy.acme.test", "action": "in"}]}, headers=W).json()
+    assert applied["added"] == [{"pattern": "*legacy.acme.test", "action": "out"}]
