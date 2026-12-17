@@ -1,0 +1,177 @@
+{
+ "data": [
+  {
+   "id": "1013",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "GOOGLE_PLAY_APP_ID",
+    "asset_identifier": "test.acme.android",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": null,
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": "not_defined",
+    "integrity_requirement": "not_defined",
+    "availability_requirement": "not_defined"
+   }
+  },
+  {
+   "id": "1014",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "OTHER",
+    "asset_identifier": "Acme Third Party Applications - *.acme.test",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": "Hosted by a third party on a subdomain.",
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1015",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "OTHER",
+    "asset_identifier": "*.acme-partner.test",
+    "eligible_for_bounty": false,
+    "eligible_for_submission": false,
+    "instruction": null,
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1016",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "DOWNLOADABLE_EXECUTABLES",
+    "asset_identifier": "Acme Classroom Assistant ",
+    "eligible_for_bounty": false,
+    "eligible_for_submission": false,
+    "instruction": "Currently out of scope.",
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1017",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "URL",
+    "asset_identifier": "sandbox.acme-pay.test",
+    "eligible_for_bounty": false,
+    "eligible_for_submission": true,
+    "instruction": null,
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1018",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "URL",
+    "asset_identifier": "http://legacy.acme-pay.test",
+    "eligible_for_bounty": false,
+    "eligible_for_submission": true,
+    "instruction": null,
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1019",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "WILDCARD",
+    "asset_identifier": "{tenant}.apps.acme.test",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": "Use your own tenant.",
+    "max_severity": "high",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1020",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "URL",
+    "asset_identifier": "api.acme.test",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": "Listed twice by mistake.",
+    "max_severity": "critical",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1021",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "URL",
+    "asset_identifier": "status.acme.test",
+    "eligible_for_bounty": true,
+    "eligible_for_submission": true,
+    "instruction": null,
+    "max_severity": "low",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  },
+  {
+   "id": "1022",
+   "type": "structured-scope",
+   "attributes": {
+    "asset_type": "URL",
+    "asset_identifier": "status.acme.test",
+    "eligible_for_bounty": false,
+    "eligible_for_submission": false,
+    "instruction": "Hosted by a vendor.",
+    "max_severity": "none",
+    "created_at": "2025-01-01T00:00:00.000Z",
+    "updated_at": "2025-01-01T00:00:00.000Z",
+    "confidentiality_requirement": null,
+    "integrity_requirement": null,
+    "availability_requirement": null
+   }
+  }
+ ],
+ "links": {
+  "self": "https://api.hackerone.com/v1/hackers/programs/acme/structured_scopes?page%5Bnumber%5D=2&page%5Bsize%5D=100"
+ }
+}

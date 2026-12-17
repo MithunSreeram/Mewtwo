@@ -325,10 +325,11 @@ mewtwo --dry-run serve       # same, but jobs send nothing to the target
 ```
 
 A dashboard bound to `127.0.0.1`: the engagement workflow, live stats, Subdomains, URLs, Tech, JS Secrets,
-Attack Surface, Findings (filter, search, detail drawer), a Scope editor and a Requests tab with the scope
-guard's log. Recon, surface map and hunt run as background jobs with live output. Jobs use the same runners
-as the CLI, so every request goes through the scope guard below; set the rate and required headers with
-`mewtwo program set`. The dashboard has no login: keep the localhost bind and use an SSH tunnel to reach it
+Attack Surface, Findings (filter, search, detail drawer), Scope (add, edit, paste a list, test a URL, import
+from HackerOne or Bugcrowd), Program (workspace details, rate, headers, excluded vulnerability types) and a
+Requests tab with the scope guard's log. Recon, surface map and hunt run as background jobs with live output.
+Jobs use the same runners as the CLI, so every request goes through the scope guard below; the Program view
+saves through the same code as `mewtwo program set`. The dashboard has no login: keep the localhost bind and use an SSH tunnel to reach it
 from another machine (see `docs/deployment.md`). On Windows, `scripts/mewtwo-serve.bat` starts it from the
 project's `.venv` without activating it.
 
@@ -385,9 +386,11 @@ mewtwo/
 
 Every request Mewtwo sends to a target goes through one scope guard (`mewtwo/guard.py`):
 
-- **Scope:** add rules with `mewtwo scope add '*.example.com' --type in` and `--type out`. Out-of-scope rules always win, and
+- **Scope:** add rules in the dashboard's Scope view, import them from a HackerOne or Bugcrowd program
+  (API or exported file, always reviewed before saving), or use `mewtwo scope add '*.example.com' --type in` and `--type out`. Out-of-scope rules always win, and
   with no in-scope rules nothing is sent. Redirects are checked too. Test a URL with `mewtwo scope check <url>`.
-- **Program rules:** `mewtwo program set --rate 2 --header 'X-Bug-Bounty: <handle>'` (see `mewtwo program show`).
+- **Program rules:** the dashboard's Program view, or `mewtwo program set --rate 2 --header 'X-Bug-Bounty: <handle>'`
+  (see `mewtwo program show`). API tokens for imports are used for one request and never stored or logged.
 - **Dry run:** `mewtwo --dry-run hunt run` sends nothing and logs what it would have sent.
 - **Log:** every request (sent, blocked, dry-run) is in `<workspace>/requests.jsonl`; `mewtwo requests` summarises it.
 

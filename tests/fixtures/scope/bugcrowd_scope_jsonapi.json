@@ -1,0 +1,205 @@
+{
+ "data": [
+  {
+   "id": "t1",
+   "type": "target",
+   "attributes": {
+    "name": "*.shop.test",
+    "category": "website",
+    "description": "",
+    "uri": "https://*.shop.test"
+   },
+   "relationships": {
+    "target_group": {
+     "data": {
+      "id": "g1",
+      "type": "target_group"
+     }
+    }
+   }
+  },
+  {
+   "id": "t2",
+   "type": "target",
+   "attributes": {
+    "name": "Shop API",
+    "category": "api",
+    "description": "REST API used by the apps",
+    "uri": "https://api-prod.shop.test/"
+   },
+   "relationships": {
+    "target_group": {
+     "data": {
+      "id": "g1",
+      "type": "target_group"
+     }
+    }
+   }
+  },
+  {
+   "id": "t3",
+   "type": "target",
+   "attributes": {
+    "name": "Shop Android",
+    "category": "android",
+    "description": "",
+    "uri": "https://play.google.com/store/apps/details?id=test.shop.android"
+   },
+   "relationships": {
+    "target_group": {
+     "data": {
+      "id": "g1",
+      "type": "target_group"
+     }
+    }
+   }
+  },
+  {
+   "id": "t4",
+   "type": "target",
+   "attributes": {
+    "name": "Shop iOS",
+    "category": "ios",
+    "description": "",
+    "uri": "https://apps.apple.com/app/id1503045795"
+   },
+   "relationships": {
+    "target_group": {
+     "data": {
+      "id": "g1",
+      "type": "target_group"
+     }
+    }
+   }
+  },
+  {
+   "id": "t5",
+   "type": "target",
+   "attributes": {
+    "name": "bugcrowd-*your-own-instance*.cloud.chat.test",
+    "category": "website",
+    "description": "Spin up your own instance",
+    "uri": null
+   },
+   "relationships": {
+    "target_group": {
+     "data": {
+      "id": "g1",
+      "type": "target_group"
+     }
+    }
+   }
+  },
+  {
+   "id": "t6",
+   "type": "target",
+   "attributes": {
+    "name": "Office network",
+    "category": "network",
+    "description": "",
+    "uri": null,
+    "ip_address": "203.0.113.0/24, 198.51.100.7"
+   },
+   "relationships": {
+    "target_group": {
+     "data": {
+      "id": "g1",
+      "type": "target_group"
+     }
+    }
+   }
+  },
+  {
+   "id": "t7",
+   "type": "target",
+   "attributes": {
+    "name": "https://erwin.shop.test",
+    "category": "website",
+    "description": "",
+    "uri": "https://erwin.shop.test"
+   },
+   "relationships": {
+    "target_group": {
+     "data": {
+      "id": "g2",
+      "type": "target_group"
+     }
+    }
+   }
+  },
+  {
+   "id": "t8",
+   "type": "target",
+   "attributes": {
+    "name": "Everything else",
+    "category": "other",
+    "description": "",
+    "uri": "*"
+   },
+   "relationships": {
+    "target_group": {
+     "data": {
+      "id": "g2",
+      "type": "target_group"
+     }
+    }
+   }
+  },
+  {
+   "id": "t9",
+   "type": "target",
+   "attributes": {
+    "name": "\u2588\u2588\u2588",
+    "category": "website",
+    "description": "",
+    "uri": null
+   },
+   "relationships": {
+    "target_group": {
+     "data": {
+      "id": "g1",
+      "type": "target_group"
+     }
+    }
+   }
+  },
+  {
+   "id": "t10",
+   "type": "target",
+   "attributes": {
+    "name": "Marketplace app",
+    "category": "website",
+    "description": "",
+    "uri": "https://marketplace.vendor.test/apps/1224606"
+   },
+   "relationships": {
+    "target_group": {
+     "data": {
+      "id": "g1",
+      "type": "target_group"
+     }
+    }
+   }
+  }
+ ],
+ "included": [
+  {
+   "id": "g1",
+   "type": "target_group",
+   "attributes": {
+    "name": "In Scope Targets",
+    "description": "",
+    "in_scope": true
+   }
+  },
+  {
+   "id": "g2",
+   "type": "target_group",
+   "attributes": {
+    "name": "Out of Scope",
+    "description": "",
+    "in_scope": false
+   }
+  }
+ ]
+}
