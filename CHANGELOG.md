@@ -9,11 +9,22 @@
   summary; medium for recon/surface analysis, payloads and `ask`; high for ideas and attack chains. Before, no
   effort was set, so every call thought at the model's default. Override one task with `MEWTWO_EFFORT_<TASK>`.
 - Server-side refusal fallbacks are no longer sent on Haiku calls; Haiku has none.
+- **Smaller prompts.** Recon, surface, chain and summary prompts send compact JSON with only the fields a
+  model can use (no DB ids or timestamps). On a recon-heavy workspace the recon prompt drops from about 14,000 to
+  about 3,500 tokens. The attack-chain prompt keeps the 40 most severe findings.
+- **JS secrets are masked in prompts.** Recon analysis sees each secret's type, source and a 4-character prefix,
+  never the raw key or token. Endpoints keep their path.
 
 ### Fixed
 - **Write-ups now see the captured request and response.** `enrich_finding` used to get only the title and the
   check's one-line description, so its reproduction steps were guesses. It now gets the finding's stored
   request, response and notes (capped at about 7,000 characters) and is told to stick to what they show.
+- **A declined bulk call no longer drops a finding.** Haiku has no server-side refusal fallback, so when it
+  declined a hunt triage the finding was silently treated as not real. A declined Haiku request is now sent once
+  more on the judgment model (with its own fallback).
+- **Reports no longer pay for the same write-ups twice.** `report generate` wrote missing descriptions and
+  impact for each finding but kept them only in memory, so every report wrote them again. They are now saved to
+  the finding, and the executive summary is reused while the findings are unchanged.
 - `ai analyze --phase recon` and the surface map's AI expansion no longer call the API when there is no recon
   data to analyze.
 

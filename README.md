@@ -43,7 +43,9 @@ When you do use a key, Mewtwo runs a **cost cascade**: judgment work (ideas, rep
 attack chains, payloads) uses Sonnet (`MEWTWO_MODEL`, default `claude-sonnet-5-5`), while bulk mechanical calls (hunt
 triage, finding write-ups) use Haiku (`MEWTWO_FAST_MODEL`, default `claude-haiku-5-5`). Each task also has its own
 **effort level** — low for triage, write-ups and the summary, higher for chains and ideas — set with
-`MEWTWO_EFFORT_<TASK>`. AI calls with no data to work on are skipped. Every call's tokens and estimated cost are logged
+`MEWTWO_EFFORT_<TASK>`. If Haiku declines a request, it is retried once on Sonnet, so a declined triage never drops
+a real finding. AI calls with no data to work on are skipped, report write-ups and the summary are saved and reused, and
+JS secrets are masked before they go into a prompt. Every call's tokens and estimated cost are logged
 per workspace — run **`mewtwo ai usage`** to see exactly what you've spent.
 
 ## Quickstart (2 minutes, local lab, no target needed)

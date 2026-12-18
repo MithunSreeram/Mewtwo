@@ -5,6 +5,33 @@ from __future__ import annotations
 import json
 
 
+def _compact(data) -> str:
+    """Compact JSON for prompts: no indentation or padding, which cuts input tokens by about a third."""
+    return json.dumps(data, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
+def _pick(row: dict, keys: tuple[str, ...]) -> dict:
+    """Only the fields a model can use, with empty values dropped (DB ids and timestamps add tokens, not signal)."""
+    return {k: row[k] for k in keys if row.get(k) not in (None, "", [], {})}
+
+
+def _mask_secret(row: dict) -> dict:
+    """A JS secret without its raw value: endpoints keep their path, real secrets keep only a short prefix,
+    so API keys and tokens found in recon never leave the machine in a prompt."""
+    out = _pick(row, ("secret_type", "source_url", "confidence"))
+    value = str(row.get("value") or "")
+    if value:
+        if row.get("secret_type") == "endpoint":
+            out["value"] = value[:200]
+        else:
+            out["value"] = f"{value[:4]}... ({len(value)} chars, masked)"
+    return out
+
+
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
+MAX_CHAIN_FINDINGS = 40
+
+
 _PURPLE_TEAM_PERSONA = """You are a senior security researcher with deep offensive and defensive expertise.
 You think like a red teamer discovering vulnerabilities but document like a blue teamer producing
 clear, actionable security reports. You are thorough, precise, and avoid false positives."""
@@ -33,13 +60,13 @@ def recon_analysis_user(
     return f"""Analyze this reconnaissance data and identify the most promising attack vectors.
 
 SUBDOMAINS ({len(subdomains)} total):
-{json.dumps(subdomains[:50], indent=2)}
+{_compact([_pick(d, ("hostname", "is_alive", "status_code")) for d in subdomains[:50]])}
 
 TECHNOLOGIES DETECTED:
-{json.dumps(technologies[:30], indent=2)}
+{_compact([_pick(t, ("name", "version", "category", "host")) for t in technologies[:30]])}
 
-JS SECRETS/ENDPOINTS:
-{json.dumps(js_secrets[:20], indent=2)}
+JS SECRETS/ENDPOINTS (secret values are masked):
+{_compact([_mask_secret(x) for x in js_secrets[:20]])}
 
 Return a list of attack vectors using the provided tool. Be specific — include the exact URL/endpoint
 and explain why each vector is interesting."""
@@ -64,10 +91,10 @@ def surface_expansion_user(recon_summary: dict, existing_vectors: list[dict]) ->
 Expand on these and identify additional vectors that may have been missed.
 
 RECON SUMMARY:
-{json.dumps(recon_summary, indent=2)}
+{_compact(recon_summary)}
 
 EXISTING VECTORS ({len(existing_vectors)}):
-{json.dumps(existing_vectors[:20], indent=2)}
+{_compact([_pick(v, ("category", "title", "url", "risk_rating", "description")) for v in existing_vectors[:20]])}
 
 Add new attack vectors using the provided tool. Do not duplicate existing ones.
 Focus on vectors that require attacker intuition rather than automated scanning."""
@@ -229,10 +256,10 @@ def exec_summary_user(target_name: str, findings: list[dict]) -> str:
     return f"""Write an executive summary for a bug bounty report against: {target_name}
 
 Severity breakdown:
-{json.dumps(severity_counts, indent=2)}
+{_compact(severity_counts)}
 
 Top findings:
-{json.dumps([{"title": f.get("title"), "severity": f.get("severity"), "impact": f.get("impact", "")} for f in top_findings], indent=2)}"""
+{_compact([_pick(f, ("title", "severity", "impact")) for f in top_findings])}"""
 
 
 def attack_chain_system(workspace_context: str = "") -> str:
@@ -256,11 +283,15 @@ Report chains that are realistic and exploitable, not theoretical."""
 
 
 def attack_chain_user(findings: list[dict]) -> str:
-    return f"""Analyze these {len(findings)} findings and identify attack chains where multiple
+    ranked = sorted(findings, key=lambda f: _SEVERITY_RANK.get(f.get("severity", "informational"), 5))
+    shown = ranked[:MAX_CHAIN_FINDINGS]
+    left_out = len(findings) - len(shown)
+    note = (f"\n({left_out} lower-severity findings left out to keep this short.)" if left_out > 0 else "")
+    return f"""Analyze these {len(shown)} findings and identify attack chains where multiple
 vulnerabilities combine for higher impact.
 
 FINDINGS:
-{json.dumps(findings, indent=2)}
+{_compact([_pick(f, ("id", "title", "severity", "vuln_class", "url", "parameter")) for f in shown])}{note}
 
 Use the provided tool to report chains. Only report chains that make practical sense
 given the findings. A chain should involve at least 2 findings and produce materially

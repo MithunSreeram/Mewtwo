@@ -119,8 +119,18 @@ class AIClient:
 
         Current models reject a forced tool_choice, so the tool is offered with tool_choice=auto and the system
         prompt names it. Server-side refusal fallbacks are on where the model has them: if the model declines,
-        the API retries the same request on a fallback model inside the same call."""
+        the API retries the same request on a fallback model inside the same call. Haiku has no such fallback,
+        so when the bulk-tier model declines, the request is sent once more on the judgment-tier model; otherwise
+        a declined triage would silently drop a real finding."""
         model = model or self.model
+        result = self._tool_call(system, messages, tool, max_tokens, model, task)
+        if result is None and model != self.model:
+            result = self._tool_call(system, messages, tool, max_tokens, self.model, task)
+        return result or {}
+
+    def _tool_call(self, system: str, messages: list[dict], tool: dict, max_tokens: int,
+                   model: str, task: str) -> dict | None:
+        """One tool-call request. Returns the tool input, {} if no tool was called, or None on a refusal."""
         response = self.client.beta.messages.create(
             model=model,
             max_tokens=max_tokens,
@@ -133,7 +143,7 @@ class AIClient:
         )
         self._log_usage(task, model, getattr(response, "usage", None))
         if response.stop_reason == "refusal":
-            return {}
+            return None
         for block in response.content:
             if block.type == "tool_use":
                 return block.input  # type: ignore[return-value]

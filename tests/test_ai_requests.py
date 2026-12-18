@@ -12,6 +12,8 @@ from mewtwo import config
 from mewtwo.modules.ai.client import AIClient
 from mewtwo.modules.ai.prompts import enrichment_user
 
+from .test_hunt_lab import hunted  # noqa: F401  (fixture: the local lab, scanned)
+
 
 class _Recorder:
     """Stands in for anthropic.Anthropic: records every request's kwargs."""
@@ -106,3 +108,119 @@ def test_writeup_prompt_reads_db_rows():
     row = {"title": "t", "vuln_class": "sqli", "evidence_json": [
         {"kind": "request", "content": "GET /item?id=7' HTTP/1.1", "caption": "Request"}]}
     assert "GET /item?id=7'" in enrichment_user(row)
+
+
+# ---------------------------------------------------------------------------
+# Declined bulk calls retry on the judgment tier
+# ---------------------------------------------------------------------------
+
+
+class _RefusingHaiku(_Recorder):
+    """Haiku declines every request; Sonnet answers with a tool call."""
+
+    def __init__(self):
+        super().__init__()
+
+        def create(**kw):
+            self.calls.append(kw)
+            if kw["model"].startswith("claude-haiku"):
+                return SimpleNamespace(content=[], stop_reason="refusal", usage=None)
+            block = SimpleNamespace(type="tool_use", input={"is_finding": True, "severity": "high"})
+            return SimpleNamespace(content=[block], stop_reason="tool_use", usage=None)
+
+        self.messages = SimpleNamespace(create=create)
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=create))
+
+
+def test_declined_triage_retries_once_on_sonnet(client):
+    client.client = _RefusingHaiku()
+    result = client.triage_finding("sqli", "http://x/item?id=1", "SQL syntax error")
+    assert result == {"is_finding": True, "severity": "high"}
+    models = [c["model"] for c in client.client.calls]
+    assert models == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    retry = client.client.calls[1]
+    assert retry["fallbacks"] == "default"  # the retry keeps Sonnet's own server-side fallback
+    assert retry["output_config"] == {"effort": "low"}  # same task, same effort
+
+
+def test_sonnet_refusal_is_not_retried(client):
+    calls = []
+
+    def refuse(**kw):
+        calls.append(kw)
+        return SimpleNamespace(content=[], stop_reason="refusal", usage=None)
+
+    client.client.beta = SimpleNamespace(messages=SimpleNamespace(create=refuse))
+    assert client.analyze_attack_chains([{"title": "a"}, {"title": "b"}]) == {}
+    assert len(calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Smaller prompts
+# ---------------------------------------------------------------------------
+
+
+def test_recon_prompt_is_compact_and_masks_secrets():
+    from mewtwo.modules.ai.prompts import recon_analysis_user
+
+    subs = [{"id": "uuid-1", "target_id": "t", "hostname": "admin.example.test", "is_alive": 1,
+             "status_code": 200, "ip_addresses_json": "[]", "sources_json": "[]", "discovered_at": "2026"}]
+    techs = [{"id": "uuid-2", "target_id": "t", "name": "nginx", "version": "1.25", "category": "server",
+              "host": "admin.example.test", "confidence": 90}]
+    secrets = [
+        {"id": "uuid-3", "secret_type": "aws_key", "value": "AKIAABCDEFGHIJKLMNOP", "source_url": "http://x/app.js"},
+        {"id": "uuid-4", "secret_type": "endpoint", "value": "/api/v2/admin/users", "source_url": "http://x/app.js"},
+    ]
+    text = recon_analysis_user(subs, techs, secrets)
+    assert "admin.example.test" in text and "nginx" in text and "/api/v2/admin/users" in text
+    assert "AKIAABCDEFGHIJKLMNOP" not in text and "AKIA..." in text  # raw secrets never go in a prompt
+    assert "uuid-" not in text and "discovered_at" not in text  # DB ids and timestamps are dropped
+    assert "\n  " not in text  # compact JSON, no indentation
+
+
+def test_chain_prompt_keeps_the_most_severe_findings():
+    from mewtwo.modules.ai.prompts import MAX_CHAIN_FINDINGS, attack_chain_user
+
+    findings = [{"id": f"l{i}", "title": f"low {i}", "severity": "low"} for i in range(60)]
+    findings.append({"id": "crit", "title": "critical one", "severity": "critical"})
+    text = attack_chain_user(findings)
+    assert "critical one" in text
+    assert text.count('"severity":"low"') == MAX_CHAIN_FINDINGS - 1
+    assert "21 lower-severity findings left out" in text
+
+
+# ---------------------------------------------------------------------------
+# Reports reuse saved write-ups and summaries
+# ---------------------------------------------------------------------------
+
+
+def test_second_report_reuses_saved_writeups(hunted, monkeypatch):  # noqa: F811
+    from mewtwo.modules.ai import client as client_mod
+    from mewtwo.modules.report.builder import build_report_context
+
+    calls = {"enrich": 0, "summary": 0}
+
+    class FakeAI:
+        def __init__(self, *a, **k):
+            pass
+
+        def enrich_finding(self, finding, db_path=None):
+            calls["enrich"] += 1
+            return {"description": "d", "impact": "an attacker can do things",
+                    "reproduction_steps": ["send the request"], "remediation": "fix it"}
+
+        def write_executive_summary(self, name, findings):
+            calls["summary"] += 1
+            return "summary text"
+
+    monkeypatch.setattr(client_mod, "AIClient", FakeAI)
+    statuses = ["draft", "confirmed", "reported", "accepted"]
+    first = build_report_context(config.db_path(), statuses, use_ai=True)
+    n = len(first["findings"])
+    assert n > 0 and calls == {"enrich": n, "summary": 1}
+    assert first["executive_summary"] == "summary text"
+
+    second = build_report_context(config.db_path(), statuses, use_ai=True)
+    assert calls == {"enrich": n, "summary": 1}  # nothing paid for twice
+    assert second["executive_summary"] == "summary text"
+    assert all(f["impact"] == "an attacker can do things" and f["ai_generated"] for f in second["findings"])
