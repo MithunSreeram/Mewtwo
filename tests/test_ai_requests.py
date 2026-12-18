@@ -62,6 +62,25 @@ def test_judgment_calls_use_sonnet_with_fallbacks(client):
     assert summary["output_config"] == {"effort": "low"}
 
 
+def test_plan_tests_uses_sonnet_at_medium_effort_with_fallbacks(client):
+    client.plan_tests(
+        url="http://x/greet", parameters=["name"], title="t", description="",
+        baseline="Hello guest", tech_stack=[], max_tests=4,
+    )
+    (call,) = client.client.calls
+    assert call["model"] == "claude-sonnet-5-5"          # judgment tier plans the tests
+    assert "opus" not in call["model"]
+    assert call["output_config"] == {"effort": "medium"}
+    assert call["fallbacks"] == "default"
+
+
+def test_explore_triage_uses_haiku(client):
+    client.triage_finding("AI test: SSTI", "http://x/greet?name={{7*7}}", "proof")
+    (call,) = client.client.calls
+    assert call["model"] == "claude-haiku-5-5"           # bulk tier confirms the proof
+    assert "opus" not in call["model"]
+
+
 def test_effort_env_override(client, monkeypatch):
     monkeypatch.setenv("MEWTWO_EFFORT_ATTACK_CHAINS", "xhigh")
     monkeypatch.setenv("MEWTWO_EFFORT_HUNT_TRIAGE", "bogus")  # invalid values fall back to the default

@@ -118,6 +118,7 @@ DEFAULT_EFFORT = {
     "recon_analysis": "medium",
     "surface_expansion": "medium",
     "payloads": "medium",
+    "ai_tests": "medium",   # plan non-destructive PoC tests from the AI's own knowledge
     "ask": "medium",
     "ideas": "high",
     "attack_chains": "high",      # the one call that has to reason across findings

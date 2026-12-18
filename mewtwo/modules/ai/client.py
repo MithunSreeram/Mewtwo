@@ -249,6 +249,35 @@ class AIClient:
             task="hunt_triage",
         )
 
+    def plan_tests(
+        self,
+        url: str,
+        parameters: list[str],
+        title: str,
+        description: str,
+        baseline: str,
+        tech_stack: list[str],
+        max_tests: int = 4,
+        db_path: Path | None = None,
+    ) -> list[dict]:
+        """Plan non-destructive PoC tests for one endpoint from the model's own knowledge (judgment tier).
+
+        Returns the raw test dicts; the caller (modules/hunt/explore) validates every one, builds the URL
+        itself, and sends each through the scope guard. The model never chooses the URL or host."""
+        from .prompts import plan_tests_system, plan_tests_user
+        from .tools import PLAN_TESTS_TOOL
+
+        system = plan_tests_system(self.workspace_context_snippet(db_path))
+        user_msg = plan_tests_user(url, parameters, title, description, baseline, tech_stack, max_tests)
+        result = self.complete_with_tool(
+            system=system,
+            messages=[{"role": "user", "content": user_msg}],
+            tool=PLAN_TESTS_TOOL,
+            max_tokens=4096,
+            task="ai_tests",
+        )
+        return result.get("tests", [])
+
     def suggest_ideas(self, context: dict, max_ideas: int = 10) -> dict:
         """Ranked hypotheses from stored data only (see modules/ideas/board.analyst_context)."""
         import json as _json

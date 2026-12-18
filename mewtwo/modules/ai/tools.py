@@ -214,3 +214,58 @@ IDEAS_TOOL = {
         "required": ["ideas"],
     },
 }
+
+
+PLAN_TESTS_TOOL = {
+    "name": "plan_tests",
+    "description": (
+        "Propose non-destructive, proof-of-concept tests for a single endpoint. Each test injects one "
+        "payload into one existing parameter and names a deterministic proof Mewtwo can check for itself."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "tests": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "vuln_class": {
+                            "type": "string",
+                            "description": "The vulnerability class this test probes, e.g. 'SSTI', 'XSS', 'Path Traversal'.",
+                        },
+                        "parameter": {
+                            "type": "string",
+                            "description": "Which existing parameter to inject into. Must be one of the endpoint's parameters.",
+                        },
+                        "payload": {
+                            "type": "string",
+                            "description": "The value to place in that parameter. Non-destructive proof-of-concept only.",
+                        },
+                        "proof_type": {
+                            "type": "string",
+                            "enum": ["contains", "status", "delay"],
+                            "description": (
+                                "How to confirm: 'contains' = a marker string appears in the response that was not in the "
+                                "baseline; 'status' = the response status code; 'delay' = seconds of extra response time."
+                            ),
+                        },
+                        "proof_value": {
+                            "type": "string",
+                            "description": (
+                                "For 'contains', the marker string (e.g. '49' for a {{7*7}} template probe). For 'status', "
+                                "the expected status code. For 'delay', the number of seconds (max 5)."
+                            ),
+                        },
+                        "why": {
+                            "type": "string",
+                            "description": "One sentence on what this would prove and why the payload is safe.",
+                        },
+                    },
+                    "required": ["vuln_class", "parameter", "payload", "proof_type", "proof_value"],
+                },
+            }
+        },
+        "required": ["tests"],
+    },
+}

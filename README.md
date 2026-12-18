@@ -216,6 +216,24 @@ mewtwo hunt run --check info_disclosure
 mewtwo hunt run --ai-triage
 ```
 
+**Three modes.** `hunt run --no-ai` is rule-based: the built-in checks below, no API calls. `hunt run` adds
+Claude triage and write-ups on top of those same checks. `hunt explore` is the AI test mode: Claude proposes
+payloads from its own knowledge — including classes with no scripted check, such as server-side template
+injection — and Mewtwo tests each one and checks a deterministic proof before triaging and saving it.
+
+```bash
+mewtwo hunt explore                 # AI proposes and Mewtwo tests payloads per parameter
+mewtwo hunt explore --max-tests 3   # cap tests per vector (--max-vectors caps vectors, default 20)
+mewtwo --dry-run hunt explore       # plan and show, send nothing
+```
+
+The same two guarantees as every other mode still hold, and Mewtwo enforces them, not the model: every request
+goes through the scope guard (Claude picks a parameter and a value; Mewtwo builds the URL from the vector's own
+host and path), and payloads are non-destructive proof-of-concept only — a denylist drops anything that would
+destroy data or change the system before it is sent, and a timing probe is capped at 5 seconds. Planning runs on
+Sonnet and triage on Haiku; nothing uses Opus. It needs an API key and costs more than `hunt run` (roughly one
+Sonnet call per attack vector), so it is a separate, opt-in pass.
+
 Checks built in:
 
 | Check | What it tests |

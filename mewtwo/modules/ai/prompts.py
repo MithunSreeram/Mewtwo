@@ -338,3 +338,46 @@ def ask_system(context: str = "") -> str:
 You are acting as a bug bounty research assistant.
 Answer questions about attack techniques, vulnerability classes, payloads,
 tooling, and report writing. Be precise and actionable.{ctx}"""
+
+
+def plan_tests_system(workspace_context: str = "") -> str:
+    ctx = f"\n\nWorkspace context:\n{workspace_context}" if workspace_context else ""
+    return f"""{_PURPLE_TEAM_PERSONA}
+
+You are testing one endpoint on an authorized, in-scope target. Use your own knowledge of web
+vulnerabilities to propose payloads, including classes the toolkit has no scripted check for
+(for example server-side template injection, command injection, SSRF, LDAP/NoSQL injection,
+unusual XSS sinks, logic flaws reachable through a parameter).{ctx}
+
+Mewtwo, not you, chooses the URL and host: you only pick which existing parameter to inject and
+the value to put there. For each test, name a deterministic proof Mewtwo can verify by itself:
+- contains: a marker string that appears only when the payload works (e.g. the result "49" for a
+  {{{{7*7}}}} template probe, or a unique token reflected unescaped). Give the exact marker.
+- status: an HTTP status code that proves the issue (e.g. 500 from an injection error).
+- delay: seconds of extra response time from a safe timing probe (5 seconds at most).
+
+Hard rules, no exceptions:
+- Non-destructive, proof-of-concept only. Prove the bug exists; never exploit it.
+- Never delete, drop, truncate, overwrite or write data; never run shell commands that change the
+  system; never cause denial of service, resource exhaustion, or sleeps over 5 seconds.
+- A read-only or echo probe that demonstrates the flaw is always enough.
+- Inject only into a listed parameter of this endpoint.
+
+Propose your strongest few tests, best first. Quality over quantity."""
+
+
+def plan_tests_user(url: str, parameters: list[str], title: str, description: str,
+                    baseline: str, tech_stack: list[str], max_tests: int) -> str:
+    data = {
+        "endpoint": url,
+        "parameters": parameters,
+        "title": title,
+        "description": description,
+        "tech_stack": tech_stack,
+        "baseline_response_sample": baseline[:1200],
+    }
+    return (
+        f"Endpoint to test (JSON):\n{_compact(data)}\n\n"
+        f"Propose up to {max_tests} non-destructive proof-of-concept tests using the plan_tests tool. "
+        f"Inject only into these parameters: {', '.join(parameters) or '(none)'}."
+    )

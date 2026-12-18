@@ -1,6 +1,21 @@
 # Changelog
 
 ## Unreleased — cheaper AI calls, better write-ups
+### Added
+- **AI test mode (`mewtwo hunt explore`).** A third hunt mode. The model uses its own knowledge of web
+  vulnerabilities to propose payloads for a parameter — including classes Mewtwo has no scripted check for,
+  such as server-side template injection — and Mewtwo tests each one and checks a deterministic proof
+  (a marker that was absent from the baseline, a status code, or a repeated timing delay). Proven candidates
+  go through the same Haiku triage before they are saved as findings (tagged as AI-generated). Mode 1
+  (`hunt run --no-ai`) and mode 2 (`hunt run`) are unchanged.
+  - **The two hard limits are enforced by the toolkit, not the model.** Every request still goes through the
+    scope guard (the model picks a parameter and a value; Mewtwo builds the URL from the vector's own host and
+    path), and payloads are non-destructive proof-of-concept only: a destructive-payload denylist drops
+    anything that deletes, drops, truncates or overwrites data or runs a system-changing command before it is
+    sent, payload length is capped, and a timing probe is capped at 5 seconds.
+  - Planning runs on Sonnet (judgment), triage on Haiku (bulk); nothing uses Opus. `--max-vectors` (default 20)
+    and `--max-tests` (default 4) bound the spend, and `--dry-run` sends nothing. Needs `ANTHROPIC_API_KEY`.
+
 ### Changed
 - **Judgment model is now Sonnet 5.5** (`MEWTWO_MODEL` default `claude-sonnet-5-5`, was Opus 5.5). Recon and
   surface analysis, attack chains, the report summary, ideas, payloads and `ask` run on it at half the price.
