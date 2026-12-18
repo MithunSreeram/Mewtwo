@@ -39,10 +39,12 @@ API key at all**. The attack graph's chain ranking is rule-based. Add an Anthrop
 `mewtwo ideas suggest` and AI narration/re-ranking inside `mewtwo auto`. No key? `auto` still runs, rule-based — the AI
 agent is a trial add-on, the hunting tool is never gated behind a subscription.
 
-When you do use a key, Mewtwo runs a **cost cascade**: reasoning work (ideas, report summary, recon/surface analysis)
-uses a strong model (`MEWTWO_MODEL`, default `claude-opus-5-5`), while bulk mechanical calls (hunt triage, finding
-enrichment) use a cheap model (`MEWTWO_FAST_MODEL`, default `claude-haiku-5-5`). Every call's tokens and estimated cost
-are logged per workspace — run **`mewtwo ai usage`** to see exactly what you've spent.
+When you do use a key, Mewtwo runs a **cost cascade**: judgment work (ideas, report summary, recon/surface analysis,
+attack chains, payloads) uses Sonnet (`MEWTWO_MODEL`, default `claude-sonnet-5-5`), while bulk mechanical calls (hunt
+triage, finding write-ups) use Haiku (`MEWTWO_FAST_MODEL`, default `claude-haiku-5-5`). Each task also has its own
+**effort level** — low for triage, write-ups and the summary, higher for chains and ideas — set with
+`MEWTWO_EFFORT_<TASK>`. AI calls with no data to work on are skipped. Every call's tokens and estimated cost are logged
+per workspace — run **`mewtwo ai usage`** to see exactly what you've spent.
 
 ## Quickstart (2 minutes, local lab, no target needed)
 
@@ -340,8 +342,9 @@ project's `.venv` without activating it.
 | Variable | Description |
 |----------|-------------|
 | `ANTHROPIC_API_KEY` | Required for all AI features (the core toolkit runs without it) |
-| `MEWTWO_MODEL` | Judgment-tier model: ideas, report summary, analysis (default: `claude-opus-5-5`) |
-| `MEWTWO_FAST_MODEL` | Bulk-tier model: hunt triage, enrichment (default: `claude-haiku-5-5`; set equal to `MEWTWO_MODEL` to disable the cascade) |
+| `MEWTWO_MODEL` | Judgment-tier model: ideas, report summary, analysis, chains, payloads (default: `claude-sonnet-5-5`) |
+| `MEWTWO_FAST_MODEL` | Bulk-tier model: hunt triage, write-ups (default: `claude-haiku-5-5`; set equal to `MEWTWO_MODEL` to disable the cascade) |
+| `MEWTWO_EFFORT_<TASK>` | Effort for one AI task: `low`, `medium`, `high`, `xhigh` or `max`. Tasks and defaults: `HUNT_TRIAGE`, `FINDING_ENRICH`, `REPORT_SUMMARY` low; `RECON_ANALYSIS`, `SURFACE_EXPANSION`, `PAYLOADS`, `ASK` medium; `IDEAS`, `ATTACK_CHAINS` high |
 | `MEWTWO_HOME` | Override workspace directory (default: `~/.mewtwo`) |
 
 ---

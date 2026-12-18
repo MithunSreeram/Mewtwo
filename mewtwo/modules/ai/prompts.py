@@ -143,19 +143,60 @@ Avoid:
 - Generic advice like "implement input validation" without specifics"""
 
 
+# Caps on the captured HTTP evidence sent with a write-up: enough for the model to see the exact request and
+# the proof in the response, small enough to stay a few cents per finding on the bulk model.
+_ENRICH_REQUEST_CHARS = 2000
+_ENRICH_RESPONSE_CHARS = 2500
+_ENRICH_EVIDENCE_TOTAL = 7000
+
+
+def _enrichment_evidence(finding: dict) -> str:
+    """Render the finding's captured request/response/notes for the write-up prompt."""
+    # Report builder passes Finding.model_dump() ("evidence"); `findings enrich` passes a DB row ("evidence_json").
+    items = finding.get("evidence") or finding.get("evidence_json") or []
+    if isinstance(items, str):
+        items = [{"kind": "note", "content": items}]
+    parts: list[str] = []
+    used = 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        kind = (item.get("kind") or "note").lower()
+        content = (item.get("content") or "").strip()
+        if not content or kind == "screenshot" or content.startswith("Evidence file:"):
+            continue   # file paths and images tell the model nothing
+        cap = {"request": _ENRICH_REQUEST_CHARS, "response": _ENRICH_RESPONSE_CHARS}.get(kind, 1500)
+        cap = min(cap, _ENRICH_EVIDENCE_TOTAL - used)
+        if cap <= 0:
+            break
+        clipped = content[:cap] + ("\n[... truncated]" if len(content) > cap else "")
+        label = item.get("caption") or kind.capitalize()
+        parts.append(f"--- {label} ({kind}) ---\n{clipped}")
+        used += len(clipped)
+    return "\n\n".join(parts)
+
+
 def enrichment_user(finding: dict) -> str:
+    evidence = _enrichment_evidence(finding)
+    evidence_block = (
+        f"Captured HTTP evidence (base the reproduction steps on these exact requests):\n{evidence}"
+        if evidence else "Captured HTTP evidence: none recorded"
+    )
     return f"""Enrich this vulnerability finding for a bug bounty submission:
 
 Title: {finding.get('title')}
 Vulnerability class: {finding.get('vuln_class')}
 Severity: {finding.get('severity')}
 Affected URL: {finding.get('url')}
-Affected parameter: {finding.get('parameter', 'N/A')}
+Affected parameter: {finding.get('parameter') or 'N/A'}
 
-Raw evidence / notes:
-{finding.get('description') or finding.get('evidence') or 'No evidence provided yet'}
+Analyst notes:
+{finding.get('description') or 'None yet'}
 
-Use the provided tool to return the enriched description, impact, reproduction steps, and remediation."""
+{evidence_block}
+
+Use the provided tool to return the enriched description, impact, reproduction steps, and remediation.
+Only describe what the evidence shows; do not invent responses, parameters or impact it does not support."""
 
 
 def exec_summary_system() -> str:

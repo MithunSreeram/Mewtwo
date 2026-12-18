@@ -31,7 +31,9 @@ async def run_surface_map(
     vectors = map_from_recon(target_id, urls, techs, secrets, subs)
     success(f"Heuristics identified {len(vectors)} attack vector(s)")
 
-    if use_ai:
+    if use_ai and not (urls or subs or techs or secrets or vectors):
+        info("No recon data yet, so the AI surface expansion was skipped.")
+    elif use_ai:
         try:
             from ...modules.ai.client import AIClient
             client = AIClient()

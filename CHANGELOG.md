@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — cheaper AI calls, better write-ups
+### Changed
+- **Judgment model is now Sonnet 5.5** (`MEWTWO_MODEL` default `claude-sonnet-5-5`, was Opus 5.5). Recon and
+  surface analysis, attack chains, the report summary, ideas, payloads and `ask` run on it at half the price.
+  Bulk calls (hunt triage, finding write-ups) stay on Haiku 5.5. Nothing defaults to Opus any more.
+- **Effort level per AI task.** Each call sends `output_config.effort`: low for triage, write-ups and the report
+  summary; medium for recon/surface analysis, payloads and `ask`; high for ideas and attack chains. Before, no
+  effort was set, so every call thought at the model's default. Override one task with `MEWTWO_EFFORT_<TASK>`.
+- Server-side refusal fallbacks are no longer sent on Haiku calls; Haiku has none.
+
+### Fixed
+- **Write-ups now see the captured request and response.** `enrich_finding` used to get only the title and the
+  check's one-line description, so its reproduction steps were guesses. It now gets the finding's stored
+  request, response and notes (capped at about 7,000 characters) and is told to stick to what they show.
+- `ai analyze --phase recon` and the surface map's AI expansion no longer call the API when there is no recon
+  data to analyze.
+
 ## 1.4.0 — web dashboard on v1 (16 Dec 2026)
 ### Added
 - **`mewtwo serve`: local web dashboard** (`pip install -e ".[web]"`), ported from the October branch onto

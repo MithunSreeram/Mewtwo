@@ -112,11 +112,14 @@ def analyze_cmd(phase):
         subs = recon.subdomains_for(tid)
         techs = recon.techs_for(tid)
         secrets = recon.js_secrets_for(tid)
-        result = client.analyze_recon(subs, techs, secrets, db_path(ws))
-        vectors = result.get("vectors", [])
-        console.print(f"[success]AI identified {len(vectors)} attack vector(s) from recon data.[/success]")
-        for v in vectors:
-            console.print(f"  [{v.get('risk_rating', 'medium')}]{v['title']}[/] — {v['url']}")
+        if not (subs or techs or secrets):
+            console.print("[dim]No subdomains, technologies or JS secrets yet, so the AI recon pass was skipped.[/dim]")
+        else:
+            result = client.analyze_recon(subs, techs, secrets, db_path(ws))
+            vectors = result.get("vectors", [])
+            console.print(f"[success]AI identified {len(vectors)} attack vector(s) from recon data.[/success]")
+            for v in vectors:
+                console.print(f"  [{v.get('risk_rating', 'medium')}]{v['title']}[/] — {v['url']}")
 
     if phase in ("surface", "all"):
         console.print("[info]Analyzing attack surface...[/info]")

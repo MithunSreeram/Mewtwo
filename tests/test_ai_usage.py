@@ -49,20 +49,20 @@ def test_cache_read_discounted():
 def test_default_model_tiers(monkeypatch):
     monkeypatch.delenv("MEWTWO_MODEL", raising=False)
     monkeypatch.delenv("MEWTWO_FAST_MODEL", raising=False)
-    assert config.model() == "claude-opus-5-5"
+    assert config.model() == "claude-sonnet-5-5"
     assert config.fast_model() == "claude-haiku-5-5"
     assert config.fast_model() != config.model()
 
 
 def test_fast_model_env_override(monkeypatch):
-    monkeypatch.setenv("MEWTWO_FAST_MODEL", "claude-opus-5-5")
-    assert config.fast_model() == "claude-opus-5-5"
+    monkeypatch.setenv("MEWTWO_FAST_MODEL", "claude-sonnet-5-5")
+    assert config.fast_model() == "claude-sonnet-5-5"
 
 
 # --- record + summarize roundtrip ---------------------------------------
 
 def test_record_and_summarize(tmp_path: Path):
-    usage.record(tmp_path, "ideas", "claude-opus-5-5", _FakeUsage(10_000, 2_000))
+    usage.record(tmp_path, "ideas", "claude-sonnet-5-5", _FakeUsage(10_000, 2_000))
     usage.record(tmp_path, "hunt_triage", "claude-haiku-5-5", _FakeUsage(3_000, 500))
     usage.record(tmp_path, "hunt_triage", "claude-haiku-5-5", _FakeUsage(3_000, 500))
 
@@ -72,8 +72,8 @@ def test_record_and_summarize(tmp_path: Path):
     assert data["overall"]["cost_usd"] > 0
     assert data["by_model"]["claude-haiku-5-5"]["calls"] == 2
     assert data["by_task"]["ideas"]["calls"] == 1
-    # haiku's two triage calls should cost less than the single opus ideas call
-    assert data["by_model"]["claude-haiku-5-5"]["cost_usd"] < data["by_model"]["claude-opus-5-5"]["cost_usd"]
+    # haiku's two triage calls should cost less than the single sonnet ideas call
+    assert data["by_model"]["claude-haiku-5-5"]["cost_usd"] < data["by_model"]["claude-sonnet-5-5"]["cost_usd"]
 
 
 def test_summarize_empty(tmp_path: Path):
@@ -92,7 +92,7 @@ def test_record_never_raises(tmp_path: Path):
 def test_bulk_tasks_use_fast_model(monkeypatch):
     from mewtwo.modules.ai.client import AIClient
 
-    client = AIClient(api_key="test-key", model="claude-opus-5-5",
+    client = AIClient(api_key="test-key", model="claude-sonnet-5-5",
                       fast_model="claude-haiku-5-5")
 
     seen: dict[str, str] = {}
@@ -109,4 +109,4 @@ def test_bulk_tasks_use_fast_model(monkeypatch):
 
     assert seen["hunt_triage"] == "claude-haiku-5-5"
     assert seen["finding_enrich"] == "claude-haiku-5-5"
-    assert seen["ideas"] == "claude-opus-5-5"  # judgment work stays on the strong model
+    assert seen["ideas"] == "claude-sonnet-5-5"  # judgment work stays on the judgment model
