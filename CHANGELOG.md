@@ -15,6 +15,14 @@
 - **JS secrets are masked in prompts.** Recon analysis sees each secret's type, source and a 4-character prefix,
   never the raw key or token. Endpoints keep their path.
 
+### Security
+- **Dashboard access token.** `mewtwo serve` makes a random token each run and opens the dashboard with it in
+  the URL fragment. Every `/api/` request needs it (`X-Mewtwo-Token`) and the live-log WebSocket needs it
+  (`?token=`), so other programs and users on the machine, or on the network with `--host 0.0.0.0`, can no
+  longer start scans, change scope or read findings and JS secrets.
+- State-changing dashboard requests with no `Origin` header are refused.
+- The dashboard's CSP allows WebSocket connections only to its own address (was any `ws:`/`wss:` host).
+
 ### Fixed
 - **Write-ups now see the captured request and response.** `enrich_finding` used to get only the title and the
   check's one-line description, so its reproduction steps were guesses. It now gets the finding's stored

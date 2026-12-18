@@ -6,12 +6,24 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&":
 const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const pct = (n, total) => (total ? Math.max(0, Math.min(100, (n / total) * 100)) : 0).toFixed(1);
 
+// Per-launch access token: `mewtwo serve` opens this page with #token=… in the URL. Keep it for this tab
+// only, and take it out of the address bar so it isn't left in history or a copied link.
+const TOKEN = (() => {
+  const m = /[#&]token=([A-Za-z0-9_-]+)/.exec(location.hash);
+  if (m) {
+    sessionStorage.setItem("mewtwo-token", m[1]);
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  return sessionStorage.getItem("mewtwo-token") || "";
+})();
+
 async function api(path, opts) {
   opts = opts || {};
   const method = (opts.method || "GET").toUpperCase();
+  opts.headers = Object.assign({}, opts.headers, { "X-Mewtwo-Token": TOKEN });
   if (method !== "GET") {
     // The server rejects state-changing requests without this header (CSRF guard).
-    opts.headers = Object.assign({}, opts.headers, { "X-Mewtwo": "1" });
+    opts.headers["X-Mewtwo"] = "1";
   }
   const res = await fetch(path, opts);
   if (!res.ok) {
@@ -968,7 +980,7 @@ function setConn(live) {
 
 function connectWS() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(TOKEN)}`);
   ws.onopen = () => setConn(true);
   ws.onclose = () => { setConn(false); setTimeout(connectWS, 2000); };
   ws.onmessage = (m) => { try { handleEvent(JSON.parse(m.data)); } catch (e) {} };

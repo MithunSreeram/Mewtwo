@@ -502,21 +502,28 @@ def serve_cmd(host, port, open_browser, allow_hosts):
     is_localhost = host in ("127.0.0.1", "localhost", "::1")
     if not is_localhost:
         warn(
-            f"Binding to {host} exposes the dashboard beyond localhost. It has no login, can "
-            "launch scans and reveals findings. Only do this on a trusted network. Prefer the "
-            "127.0.0.1 bind and an SSH tunnel "
+            f"Binding to {host} exposes the dashboard beyond localhost. Anyone who sees the link "
+            "below can launch scans and read findings, and it travels over plain HTTP. Only do this "
+            "on a trusted network. Prefer the 127.0.0.1 bind and an SSH tunnel "
             f"(ssh -L {port}:localhost:{port} user@host)."
         )
 
     # Host allowlist (anti DNS-rebinding). Add the bind host and any --allow-host values so
     # legitimate direct access works; the loopback guard stays on only for the localhost bind.
     allowed = list(_DEFAULT_ALLOWED_HOSTS) + [host] + list(allow_hosts)
-    app = create_app(allowed_hosts=allowed, loopback_only=is_localhost)
+    # A fresh random token each launch: every API call and the live log need it, so other programs and
+    # users on this machine (or network, with --host) can't drive the dashboard. It rides in the URL
+    # fragment, which browsers never send to the server.
+    import secrets
+
+    token = secrets.token_urlsafe(32)
+    app = create_app(allowed_hosts=allowed, loopback_only=is_localhost, token=token)
 
     from . import guard
 
-    url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}"
+    url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}/#token={token}"
     success(f"Mewtwo dashboard → [bold]{url}[/bold]  (Ctrl-C to stop)")
+    info("The link works only for this run. Keep it to yourself: it's the dashboard's key.")
     if guard._dry_run_flag:
         info("Dry-run: jobs started from the dashboard send nothing to the target.")
 

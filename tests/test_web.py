@@ -19,7 +19,7 @@ from starlette.websockets import WebSocketDisconnect  # noqa: E402
 from mewtwo import config, guard  # noqa: E402
 from mewtwo.web.app import create_app  # noqa: E402
 
-W = {"X-Mewtwo": "1"}  # what the dashboard's own JS sends on state-changing requests
+W = {"X-Mewtwo": "1", "origin": "http://testserver"}  # what the dashboard tab sends on state-changing requests
 
 
 @pytest.fixture(autouse=True)
@@ -114,6 +114,51 @@ def test_state_change_without_dashboard_header_is_rejected(client):
     r = client.post("/api/workspaces", json={"name": "Acme"})
     assert r.status_code == 403
     assert not config.workspace_path("acme").exists()
+
+
+def test_state_change_without_origin_is_rejected(client):
+    # Browsers always send Origin on a page's POST, so a change with none didn't come from the dashboard tab.
+    r = client.post("/api/workspaces", json={"name": "Acme"}, headers={"X-Mewtwo": "1"})
+    assert r.status_code == 403
+    assert not config.workspace_path("acme").exists()
+
+
+def test_csp_limits_live_connections_to_the_dashboard(client):
+    csp = client.get("/api/health").headers["content-security-policy"]
+    connect = next(p for p in csp.split(";") if "connect-src" in p).split()
+    assert connect == ["connect-src", "'self'", "ws://testserver", "wss://testserver"]
+
+
+@pytest.fixture
+def locked(mewtwo_home):
+    with TestClient(create_app(token="per-launch-secret")) as c:
+        yield c
+
+
+def test_api_needs_the_launch_token(locked):
+    assert locked.get("/api/health").status_code == 401
+    assert locked.get("/api/health", headers={"X-Mewtwo-Token": "wrong"}).status_code == 401
+    assert locked.get("/api/health", headers={"X-Mewtwo-Token": "per-launch-secret"}).status_code == 200
+    r = locked.post("/api/workspaces", json={"name": "Acme"}, headers=W)  # right Origin, no token
+    assert r.status_code == 401 and not config.workspace_path("acme").exists()
+    r = locked.post("/api/workspaces", json={"name": "Acme"}, headers={**W, "X-Mewtwo-Token": "per-launch-secret"})
+    assert r.status_code == 200
+
+
+def test_page_itself_loads_without_the_token(locked):
+    # The page and its static files hold no data; the page reads the token from its URL fragment.
+    assert locked.get("/").status_code == 200
+    assert locked.get("/static/app.js").status_code == 200
+
+
+def test_live_log_needs_the_launch_token(locked):
+    origin = {"origin": "http://127.0.0.1:8000"}
+    for path in ("/ws", "/ws?token=wrong"):
+        with pytest.raises(WebSocketDisconnect):
+            with locked.websocket_connect(path, headers=origin) as ws:
+                ws.receive_json()
+    with locked.websocket_connect("/ws?token=per-launch-secret", headers=origin) as ws:
+        assert ws.receive_json()["type"] == "state"
 
 
 def test_cross_site_origin_is_rejected(client):

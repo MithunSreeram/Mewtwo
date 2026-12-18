@@ -324,7 +324,7 @@ mewtwo ai ask "What attack chains could link these findings?" --stream
 
 ```bash
 pip install -e ".[web]"
-mewtwo serve                 # → http://127.0.0.1:8000
+mewtwo serve                 # → opens http://127.0.0.1:8000/#token=… (a new token each run)
 mewtwo --dry-run serve       # same, but jobs send nothing to the target
 ```
 
@@ -333,8 +333,9 @@ Attack Surface, Findings (filter, search, detail drawer), Scope (add, edit, past
 from HackerOne or Bugcrowd), Program (workspace details, rate, headers, excluded vulnerability types) and a
 Requests tab with the scope guard's log. Recon, surface map and hunt run as background jobs with live output.
 Jobs use the same runners as the CLI, so every request goes through the scope guard below; the Program view
-saves through the same code as `mewtwo program set`. The dashboard has no login: keep the localhost bind and use an SSH tunnel to reach it
-from another machine (see `docs/deployment.md`). On Windows, `scripts/mewtwo-serve.bat` starts it from the
+saves through the same code as `mewtwo program set`. The dashboard has no login, but every run makes a random token that the API and live log
+require, so other programs and users on your machine can't drive it; open it from the link `mewtwo serve` prints
+or opens. Keep the localhost bind and use an SSH tunnel to reach it from another machine (see `docs/deployment.md`). On Windows, `scripts/mewtwo-serve.bat` starts it from the
 project's `.venv` without activating it.
 
 ---

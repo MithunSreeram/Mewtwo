@@ -1,8 +1,8 @@
 # Deploying the Mewtwo web dashboard safely
 
-The dashboard has **no authentication** — the network boundary *is* the security control.
-So the rules are simple: keep it on loopback, and reach it over a tunnel, never by exposing
-the port.
+The dashboard has no accounts or passwords. Each `mewtwo serve` run makes a fresh random access
+token, and the network boundary does the rest. So the rules are simple: keep it on loopback, reach
+it over a tunnel, never expose the port, and don't share the link `mewtwo serve` prints.
 
 ---
 
@@ -16,21 +16,29 @@ the port.
    `Host: evil.com`, which is rejected).
 3. **Loopback client guard**: while bound to localhost, any request (HTTP or WebSocket) whose
    peer IP is not `127.0.0.1`/`::1` is refused (defence in depth).
-4. **CSRF guard**: every state-changing request (POST/DELETE) must carry the `X-Mewtwo: 1`
-   header and, when the browser sends an `Origin`, it must be one of the allowed hosts. A page
+4. **Per-launch token**: `mewtwo serve` prints and opens `http://127.0.0.1:8000/#token=…`. The token
+   is in the URL fragment, which browsers never send to the server. The page keeps it in
+   `sessionStorage` for that tab and removes it from the address bar, then sends it as
+   `X-Mewtwo-Token` on every `/api/` call and as `?token=` on `/ws`. Without it the API answers
+   401 and the WebSocket closes, so other programs and users on the same machine can't start
+   scans, edit scope or read findings and JS secrets. A new run makes a new token; old links stop
+   working. The page itself and its static files load without it (they hold no data).
+5. **CSRF guard**: every state-changing request (POST/PUT/PATCH/DELETE) must carry the
+   `X-Mewtwo: 1` header and an `Origin` that is one of the allowed hosts; a change with no
+   `Origin` is refused, since browsers always send one on a page's POST. A page
    on another site can't add that header without a CORS preflight, so it can't start scans,
    edit scope or switch workspaces through your browser.
-5. **WebSocket origin check**: browsers don't apply the same-origin policy to WebSockets, so
+6. **WebSocket origin check**: browsers don't apply the same-origin policy to WebSockets, so
    `/ws` refuses any `Origin` that isn't an allowed host (no cross-site WebSocket hijacking of
    the live job log).
-6. **No CORS, strict headers**: no CORS headers are sent, so the same-origin policy blocks other
+7. **No CORS, strict headers**: no CORS headers are sent, so the same-origin policy blocks other
    sites from reading the API. Responses carry a Content-Security-Policy (`script-src 'self'`,
-   `frame-ancestors 'none'`), `X-Frame-Options: DENY` (no clickjacking of the Run buttons),
+   `connect-src` limited to the dashboard's own address, `frame-ancestors 'none'`), `X-Frame-Options: DENY` (no clickjacking of the Run buttons),
    `nosniff` and `Referrer-Policy: no-referrer`.
-7. **Secrets stay server-side**: `ANTHROPIC_API_KEY` and authz session headers are never sent
+8. **Secrets stay server-side**: `ANTHROPIC_API_KEY` and authz session headers are never sent
    to the browser; the UI only sees whether AI is configured, and only the *names* of the
    program's required headers.
-8. **Scope guard**: the dashboard never talks to a target itself. Recon and hunt jobs call the
+9. **Scope guard**: the dashboard never talks to a target itself. Recon and hunt jobs call the
    same runners as the CLI, so every request goes through `mewtwo/guard.py` (scope, program rate
    limit and headers, `requests.jsonl` log). Each job starts from the active workspace's current
    scope, and you can't switch workspaces while a job runs. `mewtwo --dry-run serve` makes every
@@ -68,7 +76,8 @@ Wayback CDX API, and the target), and your host can still reach the VM's IP over
 ssh -L 8000:localhost:8000 youruser@<vm-ip>
 ```
 
-Leave that session open, then browse to **http://localhost:8000** on your host.
+Leave that session open, then open the link `mewtwo serve` printed in the VM
+(`http://127.0.0.1:8000/#token=…`) in your host's browser.
 
 Why this is safe: the Mewtwo server only ever listens on the VM's loopback. The SSH tunnel
 carries your host's `localhost:8000` into the VM over an encrypted, authenticated channel.
@@ -79,7 +88,7 @@ guards. Nothing is exposed on any network except the VM's SSH daemon (port 22).
 
 ## If you really must expose it (not recommended)
 
-Only on a trusted, isolated network, and understand it's unauthenticated:
+Only on a trusted, isolated network. The per-launch token is the only lock, and it travels over plain HTTP:
 
 ```bash
 mewtwo serve --host 0.0.0.0 --allow-host <vm-ip>
@@ -87,7 +96,8 @@ mewtwo serve --host 0.0.0.0 --allow-host <vm-ip>
 
 `--host 0.0.0.0` disables the loopback guard (you've opted into non-loopback clients), and
 `--allow-host <vm-ip>` adds that IP to the Host allowlist so `http://<vm-ip>:8000` is accepted.
-Anyone who can reach that IP:port can drive scans (within your scope) and read findings. The SSH tunnel above
+Anyone who can reach that IP:port *and* has the printed link (or sniffs it off the network) can drive scans
+(within your scope) and read findings. The SSH tunnel above
 avoids all of this — prefer it.
 
 ---
