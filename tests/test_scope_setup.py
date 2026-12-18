@@ -19,7 +19,7 @@ from mewtwo import config, guard  # noqa: E402
 from mewtwo import scope_import as si
 from mewtwo.web.app import create_app  # noqa: E402
 
-W = {"X-Mewtwo": "1"}
+W = {"X-Mewtwo": "1", "origin": "http://testserver"}
 FIX = Path(__file__).parent / "fixtures" / "scope"
 
 
@@ -204,7 +204,7 @@ def test_new_endpoints_need_the_dashboard_header(c):
         assert getattr(c, method)(path, json=body).status_code == 403
         assert (
             getattr(c, method)(
-                path, json=body, headers={**W, "Origin": "https://evil.test"}
+                path, json=body, headers={**W, "origin": "https://evil.test"}
             ).status_code
             == 403
         )

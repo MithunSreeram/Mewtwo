@@ -16,10 +16,11 @@ from . import usage as _usage
 class AIClient:
     """Thin wrapper around anthropic.Anthropic with workspace-context injection.
 
-    Two model tiers (a cost cascade): ``self.model`` is the judgment-tier model used for work
-    that needs reasoning (ideas, report summary, recon/surface analysis, attack chains), and
-    ``self.fast_model`` is a cheaper bulk-tier model for high-volume mechanical calls (hunt
-    triage, finding enrichment). Every call's token usage is logged to the active workspace."""
+    Two model tiers (a cost cascade): ``self.model`` (Sonnet by default) is the judgment-tier model
+    used for work that needs reasoning (ideas, report summary, recon/surface analysis, attack chains,
+    payloads), and ``self.fast_model`` (Haiku by default) is the bulk-tier model for high-volume
+    mechanical calls (hunt triage, finding enrichment). Each task also gets its own effort level
+    (see ``config.effort``). Every call's token usage is logged to the active workspace."""
 
     def __init__(self, api_key: str | None = None, model: str | None = None,
                  fast_model: str | None = None):
@@ -34,6 +35,19 @@ class AIClient:
 
     def _log_usage(self, task: str, model: str, usage) -> None:
         _usage.record(config.active_workspace(), task, model, usage)
+
+    @staticmethod
+    def _output_config(task: str) -> dict[str, Any]:
+        """Request kwargs that set this task's effort level (empty to keep the model default)."""
+        level = config.effort(task)
+        return {"output_config": {"effort": level}} if level else {}
+
+    @staticmethod
+    def _fallback_kwargs(model: str) -> dict[str, Any]:
+        """Server-side refusal fallbacks. Haiku has none (a list 400s, "default" does nothing), so skip it there."""
+        if model.startswith("claude-haiku"):
+            return {}
+        return {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 
     # ------------------------------------------------------------------
     # Core completion
@@ -55,6 +69,7 @@ class AIClient:
             max_tokens=max_tokens,
             system=system,
             messages=messages,
+            **self._output_config(task),
         )
         if tools:
             kwargs["tools"] = tools
@@ -83,6 +98,7 @@ class AIClient:
             max_tokens=max_tokens,
             system=system,
             messages=messages,
+            **self._output_config(task),
         ) as stream:
             yield from stream.text_stream
             try:
@@ -102,9 +118,19 @@ class AIClient:
         """Ask for exactly one call of `tool` and return its input as a dict ({} on refusal or no call).
 
         Current models reject a forced tool_choice, so the tool is offered with tool_choice=auto and the system
-        prompt names it. Server-side refusal fallbacks are on: if the model declines, the API retries the same
-        request on a fallback model inside the same call."""
+        prompt names it. Server-side refusal fallbacks are on where the model has them: if the model declines,
+        the API retries the same request on a fallback model inside the same call. Haiku has no such fallback,
+        so when the bulk-tier model declines, the request is sent once more on the judgment-tier model; otherwise
+        a declined triage would silently drop a real finding."""
         model = model or self.model
+        result = self._tool_call(system, messages, tool, max_tokens, model, task)
+        if result is None and model != self.model:
+            result = self._tool_call(system, messages, tool, max_tokens, self.model, task)
+        return result or {}
+
+    def _tool_call(self, system: str, messages: list[dict], tool: dict, max_tokens: int,
+                   model: str, task: str) -> dict | None:
+        """One tool-call request. Returns the tool input, {} if no tool was called, or None on a refusal."""
         response = self.client.beta.messages.create(
             model=model,
             max_tokens=max_tokens,
@@ -112,12 +138,12 @@ class AIClient:
             messages=messages,
             tools=[tool],
             tool_choice={"type": "auto"},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
+            **self._output_config(task),
+            **self._fallback_kwargs(model),
         )
         self._log_usage(task, model, getattr(response, "usage", None))
         if response.stop_reason == "refusal":
-            return {}
+            return None
         for block in response.content:
             if block.type == "tool_use":
                 return block.input  # type: ignore[return-value]
@@ -160,9 +186,12 @@ class AIClient:
         js_secrets: list[dict],
         db_path: Path | None = None,
     ) -> dict:
-        """Analyze recon data and return attack vector suggestions."""
+        """Analyze recon data and return attack vector suggestions ({} with no API call if there is no data)."""
         from .prompts import recon_analysis_system, recon_analysis_user
         from .tools import ATTACK_VECTORS_TOOL
+
+        if not (subdomains or technologies or js_secrets):
+            return {}
 
         system = recon_analysis_system(self.workspace_context_snippet(db_path))
         user_msg = recon_analysis_user(subdomains, technologies, js_secrets)
@@ -179,9 +208,16 @@ class AIClient:
         existing_vectors: list[dict],
         db_path: Path | None = None,
     ) -> dict:
-        """Expand attack surface beyond deterministic heuristics."""
+        """Expand attack surface beyond deterministic heuristics ({} with no API call if there is no data)."""
         from .prompts import surface_expansion_system, surface_expansion_user
         from .tools import ATTACK_VECTORS_TOOL
+
+        has_recon = any(
+            recon_summary.get(k)
+            for k in ("subdomain_count", "url_count", "technologies", "js_secret_types")
+        )
+        if not (has_recon or existing_vectors):
+            return {}
 
         system = surface_expansion_system(self.workspace_context_snippet(db_path))
         user_msg = surface_expansion_user(recon_summary, existing_vectors)
@@ -212,6 +248,35 @@ class AIClient:
             model=self.fast_model,
             task="hunt_triage",
         )
+
+    def plan_tests(
+        self,
+        url: str,
+        parameters: list[str],
+        title: str,
+        description: str,
+        baseline: str,
+        tech_stack: list[str],
+        max_tests: int = 4,
+        db_path: Path | None = None,
+    ) -> list[dict]:
+        """Plan non-destructive PoC tests for one endpoint from the model's own knowledge (judgment tier).
+
+        Returns the raw test dicts; the caller (modules/hunt/explore) validates every one, builds the URL
+        itself, and sends each through the scope guard. The model never chooses the URL or host."""
+        from .prompts import plan_tests_system, plan_tests_user
+        from .tools import PLAN_TESTS_TOOL
+
+        system = plan_tests_system(self.workspace_context_snippet(db_path))
+        user_msg = plan_tests_user(url, parameters, title, description, baseline, tech_stack, max_tests)
+        result = self.complete_with_tool(
+            system=system,
+            messages=[{"role": "user", "content": user_msg}],
+            tool=PLAN_TESTS_TOOL,
+            max_tokens=4096,
+            task="ai_tests",
+        )
+        return result.get("tests", [])
 
     def suggest_ideas(self, context: dict, max_ideas: int = 10) -> dict:
         """Ranked hypotheses from stored data only (see modules/ideas/board.analyst_context)."""

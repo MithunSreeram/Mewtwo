@@ -1,5 +1,59 @@
 # Changelog
 
+## Unreleased — cheaper AI calls, better write-ups
+### Added
+- **AI test mode (`mewtwo hunt explore`).** A third hunt mode. The model uses its own knowledge of web
+  vulnerabilities to propose payloads for a parameter — including classes Mewtwo has no scripted check for,
+  such as server-side template injection — and Mewtwo tests each one and checks a deterministic proof
+  (a marker that was absent from the baseline, a status code, or a repeated timing delay). Proven candidates
+  go through the same Haiku triage before they are saved as findings (tagged as AI-generated). Mode 1
+  (`hunt run --no-ai`) and mode 2 (`hunt run`) are unchanged.
+  - **The two hard limits are enforced by the toolkit, not the model.** Every request still goes through the
+    scope guard (the model picks a parameter and a value; Mewtwo builds the URL from the vector's own host and
+    path), and payloads are non-destructive proof-of-concept only: a destructive-payload denylist drops
+    anything that deletes, drops, truncates or overwrites data or runs a system-changing command before it is
+    sent, payload length is capped, and a timing probe is capped at 5 seconds.
+  - Planning runs on Sonnet (judgment), triage on Haiku (bulk); nothing uses Opus. `--max-vectors` (default 20)
+    and `--max-tests` (default 4) bound the spend, and `--dry-run` sends nothing. Needs `ANTHROPIC_API_KEY`.
+
+### Changed
+- **Judgment model is now Sonnet 5.5** (`MEWTWO_MODEL` default `claude-sonnet-5-5`, was Opus 5.5). Recon and
+  surface analysis, attack chains, the report summary, ideas, payloads and `ask` run on it at half the price.
+  Bulk calls (hunt triage, finding write-ups) stay on Haiku 5.5. Nothing defaults to Opus any more.
+- **Effort level per AI task.** Each call sends `output_config.effort`: low for triage, write-ups and the report
+  summary; medium for recon/surface analysis, payloads and `ask`; high for ideas and attack chains. Before, no
+  effort was set, so every call thought at the model's default. Override one task with `MEWTWO_EFFORT_<TASK>`.
+- Server-side refusal fallbacks are no longer sent on Haiku calls; Haiku has none.
+- **Smaller prompts.** Recon, surface, chain and summary prompts send compact JSON with only the fields a
+  model can use (no DB ids or timestamps). On a recon-heavy workspace the recon prompt drops from about 14,000 to
+  about 3,500 tokens. The attack-chain prompt keeps the 40 most severe findings.
+- **JS secrets are masked in prompts.** Recon analysis sees each secret's type, source and a 4-character prefix,
+  never the raw key or token. Endpoints keep their path.
+
+### Security
+- **Dashboard access token.** `mewtwo serve` makes a random token each run and opens the dashboard with it in
+  the URL fragment. Every `/api/` request needs it (`X-Mewtwo-Token`) and the live-log WebSocket needs it
+  (`?token=`), so other programs and users on the machine, or on the network with `--host 0.0.0.0`, can no
+  longer start scans, change scope or read findings and JS secrets.
+- State-changing dashboard requests with no `Origin` header are refused.
+- **`mewtwo recon ports <host>` checks scope.** It used to run nmap against whatever host you typed. It now
+  refuses a host that isn't fully in scope (the same rule the recon run uses), honours `--dry-run`, and rejects
+  arguments that start with `-`.
+- The dashboard's CSP allows WebSocket connections only to its own address (was any `ws:`/`wss:` host).
+
+### Fixed
+- **Write-ups now see the captured request and response.** `enrich_finding` used to get only the title and the
+  check's one-line description, so its reproduction steps were guesses. It now gets the finding's stored
+  request, response and notes (capped at about 7,000 characters) and is told to stick to what they show.
+- **A declined bulk call no longer drops a finding.** Haiku has no server-side refusal fallback, so when it
+  declined a hunt triage the finding was silently treated as not real. A declined Haiku request is now sent once
+  more on the judgment model (with its own fallback).
+- **Reports no longer pay for the same write-ups twice.** `report generate` wrote missing descriptions and
+  impact for each finding but kept them only in memory, so every report wrote them again. They are now saved to
+  the finding, and the executive summary is reused while the findings are unchanged.
+- `ai analyze --phase recon` and the surface map's AI expansion no longer call the API when there is no recon
+  data to analyze.
+
 ## 1.4.0 — web dashboard on v1 (16 Dec 2026)
 ### Added
 - **`mewtwo serve`: local web dashboard** (`pip install -e ".[web]"`), ported from the October branch onto

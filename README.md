@@ -39,10 +39,14 @@ API key at all**. The attack graph's chain ranking is rule-based. Add an Anthrop
 `mewtwo ideas suggest` and AI narration/re-ranking inside `mewtwo auto`. No key? `auto` still runs, rule-based — the AI
 agent is a trial add-on, the hunting tool is never gated behind a subscription.
 
-When you do use a key, Mewtwo runs a **cost cascade**: reasoning work (ideas, report summary, recon/surface analysis)
-uses a strong model (`MEWTWO_MODEL`, default `claude-opus-5-5`), while bulk mechanical calls (hunt triage, finding
-enrichment) use a cheap model (`MEWTWO_FAST_MODEL`, default `claude-haiku-5-5`). Every call's tokens and estimated cost
-are logged per workspace — run **`mewtwo ai usage`** to see exactly what you've spent.
+When you do use a key, Mewtwo runs a **cost cascade**: judgment work (ideas, report summary, recon/surface analysis,
+attack chains, payloads) uses Sonnet (`MEWTWO_MODEL`, default `claude-sonnet-5-5`), while bulk mechanical calls (hunt
+triage, finding write-ups) use Haiku (`MEWTWO_FAST_MODEL`, default `claude-haiku-5-5`). Each task also has its own
+**effort level** — low for triage, write-ups and the summary, higher for chains and ideas — set with
+`MEWTWO_EFFORT_<TASK>`. If Haiku declines a request, it is retried once on Sonnet, so a declined triage never drops
+a real finding. AI calls with no data to work on are skipped, report write-ups and the summary are saved and reused, and
+JS secrets are masked before they go into a prompt. Every call's tokens and estimated cost are logged
+per workspace — run **`mewtwo ai usage`** to see exactly what you've spent.
 
 ## Quickstart (2 minutes, local lab, no target needed)
 
@@ -212,6 +216,24 @@ mewtwo hunt run --check info_disclosure
 mewtwo hunt run --ai-triage
 ```
 
+**Three modes.** `hunt run --no-ai` is rule-based: the built-in checks below, no API calls. `hunt run` adds
+Claude triage and write-ups on top of those same checks. `hunt explore` is the AI test mode: Claude proposes
+payloads from its own knowledge — including classes with no scripted check, such as server-side template
+injection — and Mewtwo tests each one and checks a deterministic proof before triaging and saving it.
+
+```bash
+mewtwo hunt explore                 # AI proposes and Mewtwo tests payloads per parameter
+mewtwo hunt explore --max-tests 3   # cap tests per vector (--max-vectors caps vectors, default 20)
+mewtwo --dry-run hunt explore       # plan and show, send nothing
+```
+
+The same two guarantees as every other mode still hold, and Mewtwo enforces them, not the model: every request
+goes through the scope guard (Claude picks a parameter and a value; Mewtwo builds the URL from the vector's own
+host and path), and payloads are non-destructive proof-of-concept only — a denylist drops anything that would
+destroy data or change the system before it is sent, and a timing probe is capped at 5 seconds. Planning runs on
+Sonnet and triage on Haiku; nothing uses Opus. It needs an API key and costs more than `hunt run` (roughly one
+Sonnet call per attack vector), so it is a separate, opt-in pass.
+
 Checks built in:
 
 | Check | What it tests |
@@ -320,7 +342,7 @@ mewtwo ai ask "What attack chains could link these findings?" --stream
 
 ```bash
 pip install -e ".[web]"
-mewtwo serve                 # → http://127.0.0.1:8000
+mewtwo serve                 # → opens http://127.0.0.1:8000/#token=… (a new token each run)
 mewtwo --dry-run serve       # same, but jobs send nothing to the target
 ```
 
@@ -329,8 +351,9 @@ Attack Surface, Findings (filter, search, detail drawer), Scope (add, edit, past
 from HackerOne or Bugcrowd), Program (workspace details, rate, headers, excluded vulnerability types) and a
 Requests tab with the scope guard's log. Recon, surface map and hunt run as background jobs with live output.
 Jobs use the same runners as the CLI, so every request goes through the scope guard below; the Program view
-saves through the same code as `mewtwo program set`. The dashboard has no login: keep the localhost bind and use an SSH tunnel to reach it
-from another machine (see `docs/deployment.md`). On Windows, `scripts/mewtwo-serve.bat` starts it from the
+saves through the same code as `mewtwo program set`. The dashboard has no login, but every run makes a random token that the API and live log
+require, so other programs and users on your machine can't drive it; open it from the link `mewtwo serve` prints
+or opens. Keep the localhost bind and use an SSH tunnel to reach it from another machine (see `docs/deployment.md`). On Windows, `scripts/mewtwo-serve.bat` starts it from the
 project's `.venv` without activating it.
 
 ---
@@ -340,8 +363,9 @@ project's `.venv` without activating it.
 | Variable | Description |
 |----------|-------------|
 | `ANTHROPIC_API_KEY` | Required for all AI features (the core toolkit runs without it) |
-| `MEWTWO_MODEL` | Judgment-tier model: ideas, report summary, analysis (default: `claude-opus-5-5`) |
-| `MEWTWO_FAST_MODEL` | Bulk-tier model: hunt triage, enrichment (default: `claude-haiku-5-5`; set equal to `MEWTWO_MODEL` to disable the cascade) |
+| `MEWTWO_MODEL` | Judgment-tier model: ideas, report summary, analysis, chains, payloads (default: `claude-sonnet-5-5`) |
+| `MEWTWO_FAST_MODEL` | Bulk-tier model: hunt triage, write-ups (default: `claude-haiku-5-5`; set equal to `MEWTWO_MODEL` to disable the cascade) |
+| `MEWTWO_EFFORT_<TASK>` | Effort for one AI task: `low`, `medium`, `high`, `xhigh` or `max`. Tasks and defaults: `HUNT_TRIAGE`, `FINDING_ENRICH`, `REPORT_SUMMARY` low; `RECON_ANALYSIS`, `SURFACE_EXPANSION`, `PAYLOADS`, `ASK` medium; `IDEAS`, `ATTACK_CHAINS` high |
 | `MEWTWO_HOME` | Override workspace directory (default: `~/.mewtwo`) |
 
 ---

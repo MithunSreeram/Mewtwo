@@ -93,8 +93,10 @@ def anthropic_api_key() -> str | None:
 
 
 def model() -> str:
-    """Judgment-tier model: ideas, report summary, recon/surface analysis, attack chains."""
-    return os.environ.get("MEWTWO_MODEL", "claude-opus-5-5")
+    """Judgment-tier model: ideas, report summary, recon/surface analysis, attack chains, payloads.
+
+    Defaults to Sonnet 5.5: these calls need reasoning, and Sonnet does them at half Opus's price."""
+    return os.environ.get("MEWTWO_MODEL", "claude-sonnet-5-5")
 
 
 def fast_model() -> str:
@@ -103,6 +105,32 @@ def fast_model() -> str:
     Defaults to Haiku — much cheaper than the judgment model with no quality loss on these
     tasks. Set MEWTWO_FAST_MODEL to the judgment model to disable the cascade."""
     return os.environ.get("MEWTWO_FAST_MODEL", "claude-haiku-5-5")
+
+
+# Effort per AI task (output_config.effort). It sets how much the model thinks, and thinking is billed
+# as output, so it is the biggest cost lever. Mechanical calls run low; reasoning calls stay higher.
+# Override one task with MEWTWO_EFFORT_<TASK>, e.g. MEWTWO_EFFORT_ATTACK_CHAINS=xhigh.
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_EFFORT = {
+    "hunt_triage": "low",         # yes/no on a candidate the check already confirmed
+    "finding_enrich": "low",      # write-up from captured evidence
+    "report_summary": "low",      # 200-350 words from severity counts
+    "recon_analysis": "medium",
+    "surface_expansion": "medium",
+    "payloads": "medium",
+    "ai_tests": "medium",   # plan non-destructive PoC tests from the AI's own knowledge
+    "ask": "medium",
+    "ideas": "high",
+    "attack_chains": "high",      # the one call that has to reason across findings
+}
+
+
+def effort(task: str) -> str | None:
+    """Effort level for an AI task, or None to leave the model's default."""
+    value = os.environ.get(f"MEWTWO_EFFORT_{task.upper()}", "").strip().lower()
+    if value in EFFORT_LEVELS:
+        return value
+    return DEFAULT_EFFORT.get(task)
 
 
 def proxy() -> str | None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import date
 from pathlib import Path
@@ -102,6 +103,15 @@ def build_report_context(
                         if result.get("remediation"):
                             finding.remediation = result["remediation"]
                         finding.ai_generated = True
+                        # Save the write-up, so the next report reuses it instead of paying for it again.
+                        repo.update_fields(
+                            finding.id,
+                            description=finding.description,
+                            impact=finding.impact,
+                            reproduction_steps_json=json.dumps(finding.reproduction_steps),
+                            remediation=finding.remediation,
+                            ai_generated=1,
+                        )
         except Exception as e:
             info(f"AI enrichment skipped: {e}")
 
@@ -111,12 +121,15 @@ def build_report_context(
         try:
             from ...modules.ai.client import AIClient
             client = AIClient()
-            info("Generating executive summary...")
+            info("Writing executive summary...")
             findings_data = [
                 {"title": f.title, "severity": f.severity.value, "impact": f.impact}
                 for f in findings
             ]
-            exec_summary = client.write_executive_summary(target_row["name"], findings_data)
+            exec_summary = _cached_summary(db, target_row["name"], findings_data)
+            if not exec_summary:
+                exec_summary = client.write_executive_summary(target_row["name"], findings_data)
+                _save_summary(db, target_row["name"], findings_data, exec_summary)
         except Exception:
             exec_summary = _default_exec_summary(target_row["name"], findings)
     else:
@@ -141,6 +154,27 @@ def build_report_context(
         "executive_summary": exec_summary,
         "report_date": date.today().isoformat(),
     }
+
+
+def _summary_key(target_name: str, findings_data: list[dict]) -> str:
+    raw = json.dumps([target_name, findings_data], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _cached_summary(db, target_name: str, findings_data: list[dict]) -> str:
+    """The summary written last time for exactly these findings, if any (an unchanged report costs nothing)."""
+    if "ai_cache" not in db.table_names():
+        return ""
+    rows = list(db["ai_cache"].rows_where("key = ?", [_summary_key(target_name, findings_data)]))
+    return rows[0]["value"] if rows else ""
+
+
+def _save_summary(db, target_name: str, findings_data: list[dict], summary: str) -> None:
+    if summary:
+        db["ai_cache"].insert(
+            {"key": _summary_key(target_name, findings_data), "value": summary},
+            pk="key", replace=True,
+        )
 
 
 def _default_exec_summary(target_name: str, findings: list[Finding]) -> str:

@@ -15,6 +15,8 @@ only learns whether AI is configured, as a boolean.
 
 from __future__ import annotations
 
+import hmac
+
 import json
 from pathlib import Path
 from urllib.parse import urlparse
@@ -40,13 +42,17 @@ _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # custom header without a CORS preflight, which this app never answers, so a form POST from
 # another site (CSRF) is rejected even though its Host header is a loopback name.
 CSRF_HEADER = "x-mewtwo"
+# Per-launch access token. `mewtwo serve` makes a random one each run and opens the dashboard with it in the
+# URL fragment (never sent to the server or written to logs); the page keeps it in sessionStorage and sends it
+# on every API call and on the live-log WebSocket. Other programs and users on the machine don't have it.
+TOKEN_HEADER = "x-mewtwo-token"
 
 _SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; "
-        "connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        "connect-src 'self' {ws}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     ),
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
@@ -232,19 +238,27 @@ def _safe_url(url: str | None) -> str:
 
 # --------------------------------------------------------------------------- app
 
-def create_app(allowed_hosts: list[str] | None = None, loopback_only: bool = False) -> FastAPI:
+def create_app(allowed_hosts: list[str] | None = None, loopback_only: bool = False,
+               token: str | None = None) -> FastAPI:
     """Build the app.
 
     allowed_hosts  Host header allowlist (anti DNS-rebinding). Defaults to loopback names.
     loopback_only  when True, reject any request whose peer IP is not loopback (defence in
                    depth; `mewtwo serve` enables it while bound to 127.0.0.1). An SSH tunnel
                    arrives as 127.0.0.1, so it passes; a direct hit on a bound LAN IP does not.
+    token          when set, every /api/ request needs it in the X-Mewtwo-Token header and the /ws
+                   connection needs it as ?token=. `mewtwo serve` always sets one.
     """
     app = FastAPI(title="Mewtwo", docs_url=None, redoc_url=None, openapi_url=None)
     hub = JobHub()
     app.state.hub = hub
     hosts = allowed_hosts or _DEFAULT_ALLOWED_HOSTS
     host_names = {h.lower().strip("[]") for h in hosts}
+
+    def _token_ok(given: str | None) -> bool:
+        if token is None:
+            return True
+        return bool(given) and hmac.compare_digest(given.encode(), token.encode())
 
     def _origin_ok(origin: str | None) -> bool:
         """An Origin header, when present, must name one of the allowed hosts."""
@@ -260,12 +274,25 @@ def create_app(allowed_hosts: list[str] | None = None, loopback_only: bool = Fal
     # 2. CSRF guard + security headers on every HTTP response.
     @app.middleware("http")
     async def _csrf_and_headers(request: Request, call_next):
+        if request.url.path.startswith("/api/") and not _token_ok(request.headers.get(TOKEN_HEADER)):
+            return JSONResponse(
+                {"detail": "forbidden: open the dashboard from the link `mewtwo serve` printed"},
+                status_code=401,
+            )
         if request.method in _UNSAFE_METHODS:
+            # Browsers send Origin on every POST/PUT/PATCH/DELETE from a page, so a change that arrives
+            # without one did not come from the dashboard tab: refuse it.
             origin = request.headers.get("origin")
-            if request.headers.get(CSRF_HEADER) != "1" or not _origin_ok(origin):
+            if request.headers.get(CSRF_HEADER) != "1" or not origin or not _origin_ok(origin):
                 return JSONResponse({"detail": "forbidden: cross-site request"}, status_code=403)
         response = await call_next(request)
+        # The Host header has already passed the allowlist, so it is safe to name in the CSP.
+        host = request.headers.get("host", "")
+        if (urlparse(f"//{host}").hostname or "").lower() not in host_names:
+            host = ""
         for k, v in _SECURITY_HEADERS.items():
+            if k == "Content-Security-Policy":
+                v = v.format(ws=f"ws://{host} wss://{host}" if host else "")
             response.headers.setdefault(k, v)
         return response
 
@@ -896,7 +923,7 @@ def create_app(allowed_hosts: list[str] | None = None, loopback_only: bool = Fal
     async def ws_endpoint(ws: WebSocket):
         # Browsers don't apply the same-origin policy to WebSockets, so check Origin here or any
         # site could open ws://127.0.0.1:8000/ws and read job output (cross-site WS hijacking).
-        if not _origin_ok(ws.headers.get("origin")):
+        if not _origin_ok(ws.headers.get("origin")) or not _token_ok(ws.query_params.get("token")):
             await ws.close(code=1008)
             return
         if loopback_only and (ws.client.host if ws.client else "") not in _LOOPBACK_CLIENTS:

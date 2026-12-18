@@ -10,6 +10,7 @@ Each route is one known case, so tests can assert exactly what Mewtwo should and
   /item?id=    SQL error when the id contains a quote -> SQLi (error-based) must be found
   /docs?topic= page that always mentions SQLSTATE     -> must NOT be reported as SQLi (baseline)
   /link?to=    value escaped into href="..."           -> javascript: URL XSS must be found
+  /greet?name= name rendered through a tiny template    -> SSTI ({{7*7}} -> 49); no scripted check for it
 
 Logged-in area (Cookie: session=alice | bob | admin). Alice owns order 1 / profile 1, bob owns 2:
   /api/orders?id=   any logged-in user reads any order         -> IDOR must be found
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -29,8 +31,20 @@ from urllib.parse import parse_qs, urlparse
 INDEX = (
     '<a href="/search?q=hello">search</a> <a href="/safe?q=hi">safe</a> <a href="/go?next=/">go</a> '
     '<a href="/api/user?id=1">user</a> <a href="/file?name=a.txt">file</a> <a href="/item?id=7">item</a> '
-    '<a href="/docs?topic=errors">docs</a> <a href="/link?to=/home">link</a><script src="/app.js"></script>'
+    '<a href="/docs?topic=errors">docs</a> <a href="/link?to=/home">link</a> <a href="/greet?name=friend">greet</a><script src="/app.js"></script>'
 )
+
+
+_TEMPLATE = re.compile(r"\{\{\s*(-?\d{1,6})\s*([*+\-])\s*(-?\d{1,6})\s*\}\}")
+
+
+def _render_template(text: str) -> str:
+    """A deliberately injectable mini-template: evaluates {{ int OP int }} and echoes it back.
+    Only + - * on two bounded integers, so there is no real code execution, just enough to prove SSTI."""
+    def ev(m: "re.Match") -> str:
+        a, op, b = int(m.group(1)), m.group(2), int(m.group(3))
+        return str({"+": a + b, "-": a - b, "*": a * b}[op])
+    return _TEMPLATE.sub(ev, text)
 
 
 USERS = {
@@ -91,6 +105,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, f"<h1>{html.escape(q.get('topic', ''))}</h1><p>Common errors: SQLSTATE[42000] means a syntax problem.</p>")
         elif u.path == "/link":
             self._send(200, f'<a href="{html.escape(q.get("to", "/"))}">continue</a>')
+        elif u.path == "/greet":
+            # Name is rendered through the mini-template, so {{7*7}} comes back as 49 (SSTI).
+            self._send(200, f"<p>Hello {_render_template(q.get('name', 'guest'))}</p>")
         elif u.path == "/api/orders":
             if not user:
                 return self._send(401, '{"error": "login required"}', "application/json")
