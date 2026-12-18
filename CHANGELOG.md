@@ -21,6 +21,9 @@
   (`?token=`), so other programs and users on the machine, or on the network with `--host 0.0.0.0`, can no
   longer start scans, change scope or read findings and JS secrets.
 - State-changing dashboard requests with no `Origin` header are refused.
+- **`mewtwo recon ports <host>` checks scope.** It used to run nmap against whatever host you typed. It now
+  refuses a host that isn't fully in scope (the same rule the recon run uses), honours `--dry-run`, and rejects
+  arguments that start with `-`.
 - The dashboard's CSP allows WebSocket connections only to its own address (was any `ws:`/`wss:` host).
 
 ### Fixed

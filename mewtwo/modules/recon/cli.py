@@ -118,6 +118,24 @@ def ports_cmd(host, top_ports):
     ws, db, target_row = _get_workspace_and_target()
     repo = ReconRepository(db)
 
+    # Same rule as the recon run: only port-scan a host that is fully in scope. nmap runs outside the
+    # HTTP scope guard, so this check is the only thing between a typo and scanning someone else's host.
+    from urllib.parse import urlparse
+
+    from ... import guard
+
+    if "://" in host:
+        host = urlparse(host).hostname or ""
+    if not host or host.startswith("-"):
+        raise click.ClickException("Give a hostname or IP address to scan.")
+    scope = guard.policy().scope
+    if not (scope.allows(f"https://{host}/") and scope.allows(f"http://{host}/")):
+        error(f"{host} is not fully in scope, so it was not port-scanned. Check `mewtwo scope list`.")
+        raise SystemExit(1)
+    if guard.policy().dry_run:
+        info(f"[dry-run] would port-scan {host}")
+        return
+
     ports = asyncio.run(scan_ports(target_row["id"], host, top_ports=top_ports))
     for p in ports:
         repo.upsert_port(p)
