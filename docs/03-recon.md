@@ -73,31 +73,36 @@ risks triggering rate limiting on the target.
 ## ports.py
 
 ```python
-async def scan_ports(target_id, host, top_ports=1000) -> list[Port]:
-    _, stdout, _ = await run(
-        "nmap", "-sV", f"--top-ports={top_ports}", "-T4",
-        "--open", "-oX", "-", host, timeout=300
-    )
+async def scan_ports(target_id, host, top_ports=1000, ports=None) -> list[Port]:
 ```
 
-Flags:
-- `-sV` — version detection (identifies what service is running on each port)
-- `--top-ports=1000` — scan the 1000 most commonly used ports
-- `-T4` — aggressive timing (faster scans, acceptable for authorised testing)
-- `--open` — only show open ports
-- `-oX -` — output XML to stdout for structured parsing
+Two scanners, picked in this order:
 
-The output is parsed with `xml.etree.ElementTree`:
-```python
-for port_el in host_el.findall(".//port[@protocol]"):
-    port_num = int(port_el.get("portid"))
-    service_el = port_el.find("service")
-    service_name = service_el.get("name", "") if service_el is not None else ""
-    version = f"{service_el.get('product','')} {service_el.get('version','')}".strip()
-```
+1. **`mewtwo-portscan`** (Rust, `rust/portscan`), when it is on `PATH` or `MEWTWO_PORTSCAN_BIN` points
+   at it. Python first checks every port against the scope (both `http://host:port/` and
+   `https://host:port/` must be allowed, so an out-of-scope rule like `app.example.com:8080` keeps the
+   scanner off that port), then runs:
 
-XML is used rather than text output because it's unambiguous — nmap's text output
-formats can vary between versions.
+   ```
+   mewtwo-portscan --host app.example.com --ports 22,80,443 --rate 5 --timeout-ms 1500 --banner --json
+   ```
+
+   It tries a TCP connection to each port, at most `--rate` per second (the program's rate limit), and
+   prints one JSON line per port:
+
+   ```json
+   {"host": "app.example.com", "ip": "203.0.113.7", "port": 22, "state": "open", "banner": "SSH-2.0-OpenSSH_9.6", "elapsed_ms": 41}
+   ```
+
+   `state` is `open`, `closed` (the host answered with a reset) or `filtered` (no answer). Python writes
+   each line to `requests.jsonl` as a `TCP` request and saves the open ports. `--banner` only waits for a
+   greeting (SSH, SMTP, FTP send one); the scanner never sends a byte. `top_ports` up to 100 means nmap's
+   top 100 ports; above that, those plus 1-1024. In `--dry-run` nothing is scanned and each port is
+   logged as `dry-run`.
+
+2. **nmap**, when the Rust scanner isn't installed or `MEWTWO_PORTSCANNER=nmap` is set:
+   `nmap -sV --top-ports=N --open -T4 -oX - host`, parsed from XML with `xml.etree.ElementTree`.
+   It adds `-sV` service versions, but its traffic skips the rate limit and the request log.
 
 ---
 

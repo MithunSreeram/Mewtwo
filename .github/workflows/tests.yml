@@ -4,15 +4,48 @@ on:
   pull_request:
 jobs:
   pytest:
+    # Every Python version runs twice: once as a plain `pip install` (the Python fallbacks), and once
+    # with the Rust module and the Rust port scanner built, so both code paths are tested.
+    name: pytest (Python ${{ matrix.python }}, ${{ matrix.rust && 'with Rust' || 'Python only' }})
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python: ["3.10", "3.12"]
+        rust: [false, true]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[dev]"
+      - name: Build the Rust parts
+        if: matrix.rust
+        run: |
+          pip install ./rust/fast
+          cargo build --release -p mewtwo-portscan --manifest-path rust/Cargo.toml
+          echo "MEWTWO_PORTSCAN_BIN=$PWD/rust/target/release/mewtwo-portscan" >> "$GITHUB_ENV"
+      - name: Check which code paths this job tests
+        run: |
+          python -c "
+          import sys
+          from mewtwo import fast
+          from mewtwo.modules.recon import ports
+          want = sys.argv[1] == 'true'
+          print('mewtwo_fast:', fast.available(), '| mewtwo-portscan:', ports.scanner_path())
+          assert fast.available() is want
+          assert (ports.scanner_path() is not None) is want
+          " ${{ matrix.rust }}
       - run: mewtwo --version
-      - run: pytest -q
+      - run: pytest -q -rs
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test

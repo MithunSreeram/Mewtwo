@@ -111,15 +111,18 @@ def subdomains_cmd(domain, passive_only):
 @recon_group.command("ports")
 @click.argument("host")
 @click.option("--top-ports", default=1000, show_default=True)
-def ports_cmd(host, top_ports):
+@click.option("--ports", "port_list", default="",
+              help="Exact ports to try instead, e.g. 22,80,8000-8100.")
+def ports_cmd(host, top_ports, port_list):
     """Port scan a specific host."""
     from .ports import scan_ports
 
     ws, db, target_row = _get_workspace_and_target()
     repo = ReconRepository(db)
 
-    # Same rule as the recon run: only port-scan a host that is fully in scope. nmap runs outside the
-    # HTTP scope guard, so this check is the only thing between a typo and scanning someone else's host.
+    # Same rule as the recon run: only port-scan a host that is fully in scope. Port scans run outside
+    # the HTTP scope guard, so this check (and the per-port one in ports.py) is the only thing between
+    # a typo and scanning someone else's host.
     from urllib.parse import urlparse
 
     from ... import guard
@@ -136,7 +139,8 @@ def ports_cmd(host, top_ports):
         info(f"[dry-run] would port-scan {host}")
         return
 
-    ports = asyncio.run(scan_ports(target_row["id"], host, top_ports=top_ports))
+    exact = _parse_port_list(port_list) if port_list else None
+    ports = asyncio.run(scan_ports(target_row["id"], host, top_ports=top_ports, ports=exact))
     for p in ports:
         repo.upsert_port(p)
 
@@ -149,6 +153,25 @@ def ports_cmd(host, top_ports):
         table.add_row(str(p.port), p.protocol, p.service, p.version)
     console.print(table)
     success(f"{len(ports)} open ports saved.")
+
+
+def _parse_port_list(text: str) -> list[int]:
+    ports: set[int] = set()
+    for part in text.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        lo, _, hi = part.partition("-")
+        try:
+            a, b = int(lo), int(hi or lo)
+        except ValueError:
+            raise click.ClickException(f"{part!r} is not a port or a range like 8000-8100.")
+        if not (1 <= a <= b <= 65535):
+            raise click.ClickException(f"{part!r} is not within 1-65535.")
+        ports.update(range(a, b + 1))
+    if not ports:
+        raise click.ClickException("Give at least one port, e.g. --ports 22,80,443.")
+    return sorted(ports)
 
 
 @recon_group.command("tech")

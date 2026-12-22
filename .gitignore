@@ -26,3 +26,6 @@ workspaces/
 
 .DS_Store
 Thumbs.db
+
+# Rust build output
+rust/target/
