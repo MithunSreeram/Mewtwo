@@ -44,7 +44,7 @@ def no_nmap(monkeypatch):
 
     calls = []
 
-    async def fake_scan(target_id, host, top_ports=1000):
+    async def fake_scan(target_id, host, top_ports=1000, ports=None):
         calls.append(host)
         return []
 

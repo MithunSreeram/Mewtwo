@@ -64,7 +64,8 @@ mewtwo auto --help   # autonomous mode (runs rule-based even without an AI key)
 
 - Python 3.10+
 - An [Anthropic API key](https://console.anthropic.com/) (for AI features)
-- Optional tools for active recon: `subfinder`, `nmap`
+- Optional tools for active recon: `subfinder`, and for port scans either Mewtwo's own scanner (below) or `nmap`
+- Optional, for speed: a Rust toolchain ([rustup](https://rustup.rs)) to build the Rust parts below
 
 ---
 
@@ -88,6 +89,23 @@ Verify the install:
 ```bash
 mewtwo --version
 ```
+
+### Optional: the Rust parts
+
+Mewtwo runs the same without these; each one has a Python fallback that is used when it isn't
+installed (or when `MEWTWO_NO_RUST=1` is set).
+
+```bash
+pip install ./rust/fast                  # mewtwo_fast: JS/HTML content scan and the scope matcher in Rust
+cargo install --path rust/portscan       # mewtwo-portscan: rate-limited port scanner, used instead of nmap
+```
+
+- **`mewtwo_fast`** runs the JS secret and endpoint scan and the crawler's link and form extraction in
+  Rust (much faster on big bundles, and hostile JavaScript can't stall it), and compiles the scope rules
+  once. Tests compare it with the Python code on thousands of random inputs and fail on any difference.
+- **`mewtwo-portscan`** is a TCP connect scanner. Unlike nmap it keeps to the program's rate limit, and
+  every connection attempt is written to `requests.jsonl`. It doesn't do nmap's `-sV` version detection;
+  set `MEWTWO_PORTSCANNER=nmap` to use nmap instead.
 
 ---
 
@@ -367,6 +385,9 @@ project's `.venv` without activating it.
 | `MEWTWO_FAST_MODEL` | Bulk-tier model: hunt triage, write-ups (default: `claude-haiku-5-5`; set equal to `MEWTWO_MODEL` to disable the cascade) |
 | `MEWTWO_EFFORT_<TASK>` | Effort for one AI task: `low`, `medium`, `high`, `xhigh` or `max`. Tasks and defaults: `HUNT_TRIAGE`, `FINDING_ENRICH`, `REPORT_SUMMARY` low; `RECON_ANALYSIS`, `SURFACE_EXPANSION`, `PAYLOADS`, `ASK` medium; `IDEAS`, `ATTACK_CHAINS` high |
 | `MEWTWO_HOME` | Override workspace directory (default: `~/.mewtwo`) |
+| `MEWTWO_NO_RUST` | Set to `1` to use the Python code even when `mewtwo_fast` is installed |
+| `MEWTWO_PORTSCANNER` | Set to `nmap` to port-scan with nmap even when `mewtwo-portscan` is installed |
+| `MEWTWO_PORTSCAN_BIN` | Path to the `mewtwo-portscan` binary when it isn't on `PATH` |
 
 ---
 
@@ -402,6 +423,9 @@ mewtwo/
     ├── hunt/               # Vuln checks + runner
     ├── findings/           # CVSS calculator + findings CLI
     └── report/             # Report builder + Jinja2 templates
+rust/
+├── portscan/               # mewtwo-portscan: rate-limited TCP connect scanner (standard library only)
+└── fast/                   # mewtwo_fast: PyO3 module (content scan, scope matcher)
 ```
 
 ---
@@ -427,6 +451,7 @@ Only test programs you're authorised to test, within their published scope and r
 ```bash
 pip install -e ".[dev]"
 pytest -q                     # runs against a local vulnerable lab (127.0.0.1 only)
+cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 python -m tests.lab.app       # start the lab by hand on http://127.0.0.1:8088
 ```
 

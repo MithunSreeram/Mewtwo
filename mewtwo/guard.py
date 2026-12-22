@@ -233,6 +233,11 @@ def validate_pattern(pattern: str, block: bool = False) -> dict:
     return {"pattern": norm, "kind": kind}
 
 
+_NO_RULES = ("no in-scope rules yet "
+             "(add one in the dashboard's Scope view or: mewtwo scope add <pattern>)")
+_NOT_COVERED = "not covered by any in-scope rule"
+
+
 @dataclass
 class Scope:
     allow: list[Rule] = field(default_factory=list)
@@ -243,19 +248,94 @@ class Scope:
         return cls([Rule.parse(p) for p in in_scope if p.strip()], [Rule.parse(p) for p in out_of_scope if p.strip()])
 
     def check(self, url: str) -> tuple[bool, str]:
+        """Is ``url`` in scope, and why. Uses the compiled Rust matcher when the ``mewtwo_fast``
+        extension is installed; the Python matcher below stays the reference, and answers
+        whenever the Rust one can't (see ``_check_fast``)."""
+        fast = _check_fast(self, url)
+        return fast if fast is not None else self._check_python(url)
+
+    def _check_python(self, url: str) -> tuple[bool, str]:
         for r in self.deny:
             if r.matches(url):
                 return False, f"out of scope (rule: {r.raw})"
         if not self.allow:
-            return False, ("no in-scope rules yet "
-                           "(add one in the dashboard's Scope view or: mewtwo scope add <pattern>)")
+            return False, _NO_RULES
         for r in self.allow:
             if r.matches(url):
                 return True, f"in scope (rule: {r.raw})"
-        return False, "not covered by any in-scope rule"
+        return False, _NOT_COVERED
 
     def allows(self, url: str) -> bool:
         return self.check(url)[0]
+
+
+def _rule_spec(r: Rule):
+    """A rule as the Rust ScopeMatcher takes it."""
+    net = (r.net.version, int(r.net.network_address), int(r.net.netmask)) if r.net is not None else None
+    port = r.port if r.port is None or r.port <= 65535 else -1   # never equal to a real port
+    return (r.scheme, net, r.host, port, r.path)
+
+
+def _fast_matcher(scope: Scope):
+    """(compiled matcher, has IP-range rules) for these rules, or None to use Python. Rebuilt if the rule lists
+    change; a scope Rust can't compile exactly stays on the Python matcher."""
+    from . import fast
+
+    mod = fast.load()
+    if mod is None:
+        return None
+    key = (tuple(scope.allow), tuple(scope.deny))
+    cached = scope.__dict__.get("_fast_cache")
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    try:
+        matcher = mod.ScopeMatcher([_rule_spec(r) for r in scope.deny], [_rule_spec(r) for r in scope.allow])
+    except (ValueError, TypeError, OverflowError, UnicodeEncodeError):
+        matcher = None
+    has_net = any(r.net is not None for r in (*scope.allow, *scope.deny))
+    scope.__dict__["_fast_cache"] = (key, (matcher, has_net) if matcher is not None else None)
+    return scope.__dict__["_fast_cache"][1]
+
+
+def _check_fast(scope: Scope, url: str) -> tuple[bool, str] | None:
+    """``Scope.check`` through the Rust matcher, or None when Python must answer.
+
+    The URL is parsed here, once, with the same ``urlparse`` calls ``Rule.matches`` makes, so
+    Rust sees exactly what Python would. Anything unusual (a URL ``urlparse`` rejects, a port
+    that doesn't parse, text that can't cross into Rust) goes to the Python matcher, so the two
+    always give the same answer and raise the same errors."""
+    compiled = _fast_matcher(scope)
+    if compiled is None:
+        return None
+    matcher, has_net = compiled
+    try:
+        u = urlparse(url)
+        host = (u.hostname or "").lower()
+        ip = None
+        # Only IP-range rules look at the address. An IPv4 address starts with a digit and an
+        # IPv6 one has a colon, so other hosts skip the (slow, raising) parse.
+        if has_net and (":" in host or host[:1].isdigit()):
+            try:
+                addr = ipaddress.ip_address(host)
+                ip = (addr.version, int(addr))
+            except ValueError:
+                ip = None
+        try:
+            port = u.port or (443 if u.scheme == "https" else 80)
+        except ValueError:
+            port = None
+        code, idx = matcher.check(u.scheme, host, ip, port, u.path or "/")
+    except Exception:
+        return None
+    if code == 0:
+        return False, f"out of scope (rule: {scope.deny[idx].raw})"
+    if code == 1:
+        return True, f"in scope (rule: {scope.allow[idx].raw})"
+    if code == 2:
+        return False, _NO_RULES
+    if code == 3:
+        return False, _NOT_COVERED
+    return None
 
 
 # ---------------------------------------------------------------------------

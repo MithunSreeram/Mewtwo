@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from urllib.parse import urljoin
 
-import httpx
+import httpx  # noqa: F401
 
 from ... import guard
-
+from ...fast import Bank
 from ...models.recon import JSSecret
 from ...utils.console import warn
 
@@ -37,6 +38,9 @@ _JS_URL_RE = re.compile(
     re.I,
 )
 
+# The same patterns, ready to run in Rust (used only when the mewtwo_fast extension is installed).
+_BANK = Bank([(p, re.I) for _, p, _ in _SECRET_PATTERNS] + [(_JS_URL_RE.pattern, re.I)])
+
 _LINK_RE = re.compile(r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\']', re.I)
 
 
@@ -55,39 +59,66 @@ async def analyze_js_file(
         warn(f"Failed to fetch JS {js_url}: {e}")
         return []
 
+    return await scan_js_text(target_id, js_url, content)
+
+
+def raw_matches(content: str) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """What the patterns find, before any filtering: (type, value, confidence) for each secret
+    pattern in order, and the import/fetch paths.
+
+    Uses the Rust extension when it is installed (it runs in linear time, so hostile JS can't
+    stall it) and the Python regexes otherwise. Both give the same lists."""
+    found = _BANK.scan(content)
+    if found is None:
+        found = [
+            [m.group(1) if m.lastindex else m.group(0) for m in re.finditer(pattern, content, re.I)]
+            for _, pattern, _ in _SECRET_PATTERNS
+        ] + [_JS_URL_RE.findall(content)]
+    hits = [
+        (secret_type, value, confidence)
+        for (secret_type, _, confidence), values in zip(_SECRET_PATTERNS, found)
+        for value in values
+    ]
+    return hits, found[-1]
+
+
+def secrets_from_matches(
+    target_id: str, js_url: str, hits: list[tuple[str, str, str]], paths: list[str]
+) -> list[JSSecret]:
+    """Drop short and repeated values and build the JSSecret rows."""
     secrets: list[JSSecret] = []
     seen_values: set[str] = set()
 
-    for secret_type, pattern, confidence in _SECRET_PATTERNS:
-        for match in re.finditer(pattern, content, re.I):
-            value = match.group(1) if match.lastindex else match.group(0)
-            if len(value) < 5 or value in seen_values:
-                continue
-            seen_values.add(value)
-            secrets.append(JSSecret(
-                id=str(uuid.uuid4()),
-                target_id=target_id,
-                source_url=js_url,
-                secret_type=secret_type,
-                value=value[:200],  # Truncate long values
-                confidence=confidence,
-            ))
+    def add(secret_type: str, value: str, confidence: str) -> None:
+        seen_values.add(value)
+        secrets.append(JSSecret(
+            id=str(uuid.uuid4()),
+            target_id=target_id,
+            source_url=js_url,
+            secret_type=secret_type,
+            value=value[:200],  # Truncate long values
+            confidence=confidence,
+        ))
 
-    # Also extract API endpoints from JS
-    for path_match in _JS_URL_RE.finditer(content):
-        path = path_match.group(1)
+    for secret_type, value, confidence in hits:
+        if len(value) < 5 or value in seen_values:
+            continue
+        add(secret_type, value, confidence)
+    # Also keep the API paths the JS imports or fetches
+    for path in paths:
         if path and len(path) > 2 and path not in seen_values:
-            seen_values.add(path)
-            secrets.append(JSSecret(
-                id=str(uuid.uuid4()),
-                target_id=target_id,
-                source_url=js_url,
-                secret_type="endpoint",
-                value=path,
-                confidence="medium",
-            ))
-
+            add("endpoint", path, "medium")
     return secrets
+
+
+async def scan_js_text(target_id: str, js_url: str, content: str) -> list[JSSecret]:
+    """Scan one JS file's text. The Rust scan releases the GIL, so it runs in a worker thread
+    and the event loop (and the dashboard) keeps going while a big bundle is scanned."""
+    if _BANK.usable_for(content) is not None:
+        hits, paths = await asyncio.to_thread(raw_matches, content)
+    else:
+        hits, paths = raw_matches(content)
+    return secrets_from_matches(target_id, js_url, hits, paths)
 
 
 async def find_js_files(base_url: str, html: str) -> list[str]:

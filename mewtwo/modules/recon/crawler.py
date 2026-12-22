@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlparse, parse_qs
 
 import httpx
 
+from ...fast import Bank
 from ...models.recon import DiscoveredURL
 from ...utils.console import console, warn
 from ... import guard
@@ -77,7 +78,7 @@ async def crawl(
 
             # Extract links for next level
             next_urls: list[tuple[str, int]] = []
-            for href in _LINK_RE.findall(resp.text):
+            for href in extract_hrefs(resp.text):
                 abs_url = _normalize(urljoin(url, href))
                 if not abs_url or abs_url in visited:
                     continue
@@ -110,21 +111,40 @@ async def crawl(
     return results
 
 
+def extract_hrefs(html: str) -> list[str]:
+    """Every href value on the page, in order (Rust when installed, else Python)."""
+    found = _BANK.scan(html)
+    return found[0] if found is not None else _LINK_RE.findall(html)
+
+
+def _form_parts(html: str) -> list[tuple[str, list[str]]]:
+    """(raw action, input names) for each form, before the action is made absolute."""
+    forms = _BANK.captures(html, 1)
+    if forms is not None:
+        out = []
+        for groups in forms:
+            names = _BANK.captures(groups[0], 2)
+            inputs = [g[1] for g in names] if names is not None else _INPUT_RE.findall(groups[0])
+            out.append((groups[1], inputs))
+        return out
+    return [(m.group(1), _INPUT_RE.findall(m.group(0))) for m in FORM_RE.finditer(html)]
+
+
 def _extract_forms(html: str, base_url: str) -> list[dict]:
-    forms = []
-    for action_match in FORM_RE.finditer(html):
-        raw_form = action_match.group(0)
-        action = action_match.group(1)
-        inputs = _INPUT_RE.findall(raw_form)
-        forms.append({
-            "action": urljoin(base_url, action),
-            "inputs": inputs,
-        })
-    return forms
+    return [
+        {"action": urljoin(base_url, action), "inputs": inputs}
+        for action, inputs in _form_parts(html)
+    ]
 
 
-# Fix: use correct regex variable
 FORM_RE = re.compile(r'<form[^>]*action=["\']([^"\']*)["\'][^>]*>(.*?)</form>', re.I | re.S)
+
+# The same patterns, ready to run in Rust (used only when the mewtwo_fast extension is installed).
+_BANK = Bank([
+    (_LINK_RE.pattern, _LINK_RE.flags & (re.I | re.S)),
+    (FORM_RE.pattern, FORM_RE.flags & (re.I | re.S)),
+    (_INPUT_RE.pattern, _INPUT_RE.flags & (re.I | re.S)),
+])
 
 
 def _normalize(url: str) -> str | None:

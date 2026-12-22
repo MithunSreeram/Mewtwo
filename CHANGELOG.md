@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — Rust ports
+### Added
+- **`mewtwo-portscan`, a Rust port scanner** (`rust/portscan`, standard library only). `recon ports` and
+  the recon run use it instead of nmap when it is installed: it keeps to the program's rate limit, every
+  connection attempt is written to `requests.jsonl`, and each port is checked against the scope, so an
+  out-of-scope rule with a port is honoured. nmap stays the fallback (and the way to get `-sV` versions).
+  `recon ports --ports 22,80,8000-8100` picks exact ports.
+- **`mewtwo_fast`, an optional Rust module** (`rust/fast`, PyO3 + maturin) for the JS secret and endpoint
+  scan, the crawler's link and form extraction, and the scope matcher. It releases the GIL, and the JS
+  scan now runs in a worker thread when it is installed, so a big bundle no longer stalls the event loop.
+  The Python code stays the reference: tests run both on thousands of random inputs (and the imported
+  scope fixtures) and fail on any difference, and anything the Rust side can't treat identically goes to
+  Python. `MEWTWO_NO_RUST=1` switches it off.
+- CI builds and tests the Rust code (fmt, clippy, cargo test), and runs the Python suite on 3.10 and 3.12
+  both with and without the Rust parts.
+
 ## Unreleased — cheaper AI calls, better write-ups
 ### Added
 - **AI test mode (`mewtwo hunt explore`).** A third hunt mode. The model uses its own knowledge of web
