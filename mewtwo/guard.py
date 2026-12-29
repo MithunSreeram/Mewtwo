@@ -15,6 +15,7 @@ Modules must never build their own ``httpx`` clients: use `client()` or `passive
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import ipaddress
 import json
@@ -507,6 +508,20 @@ def client(
         follow_redirects=follow_redirects,
         headers={"User-Agent": DEFAULT_UA, **(headers or {})},
     )
+
+
+@contextlib.asynccontextmanager
+async def shared_client(existing: httpx.AsyncClient | None = None, **kwargs):
+    """Use ``existing`` if a caller passed one in, else open a guarded client for this block.
+
+    One client for a whole step (a crawl, a JS sweep, liveness probes) keeps connections alive
+    between requests, so each request no longer pays a fresh TCP and TLS handshake. Every request
+    still goes through the guard: the client is always one made by ``client()``."""
+    if existing is not None:
+        yield existing
+    else:
+        async with client(**kwargs) as c:
+            yield c
 
 
 def passive_client(*, timeout: float = 30.0, pol: Policy | None = None) -> httpx.AsyncClient:

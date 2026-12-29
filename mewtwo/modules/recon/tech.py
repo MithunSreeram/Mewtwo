@@ -52,14 +52,16 @@ _BODY_SIGNATURES: list[dict] = [
 ]
 
 
-async def fingerprint_url(target_id: str, url: str) -> list[Technology]:
-    """Fingerprint a single URL, return Technology models."""
+async def fingerprint_url(
+    target_id: str, url: str, client: httpx.AsyncClient | None = None
+) -> list[Technology]:
+    """Fingerprint a single URL, return Technology models (reusing ``client`` if given)."""
     techs: list[Technology] = []
     host = urlparse(url).netloc
 
     try:
-        async with guard.client(timeout=15) as client:
-            resp = await client.get(url)
+        async with guard.shared_client(client, timeout=15) as http:
+            resp = await http.get(url, timeout=15)
     except Exception as e:
         warn(f"Tech fingerprint failed for {url}: {e}")
         return []

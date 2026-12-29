@@ -38,7 +38,14 @@ def current_symlink() -> Path:
 
 def active_workspace() -> Path | None:
     link = current_symlink()
-    if link.exists() or link.is_symlink():
+    if link.is_symlink():
+        target = link.resolve()
+        return target if target.exists() else None
+    if link.is_file():
+        # Windows without Developer Mode can't make symlinks, so the path is kept in a file.
+        target = Path(link.read_text(encoding="utf-8").strip())
+        return target if target.is_dir() else None
+    if link.exists():
         target = link.resolve()
         if target.exists():
             return target
@@ -50,9 +57,14 @@ def set_active_workspace(slug: str) -> Path:
     if not ws.exists():
         raise FileNotFoundError(f"Workspace '{slug}' does not exist.")
     link = current_symlink()
-    if link.is_symlink():
+    if link.is_symlink() or link.is_file():
         link.unlink()
-    link.symlink_to(ws)
+    try:
+        link.symlink_to(ws)
+    except OSError:
+        # Creating symlinks on Windows needs Developer Mode or admin rights. Without them, write
+        # the workspace path to a plain file instead; active_workspace() reads either form.
+        link.write_text(str(ws.resolve()), encoding="utf-8")
     return ws
 
 

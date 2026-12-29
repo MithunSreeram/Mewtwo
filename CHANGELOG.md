@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased — follow-ups to the Rust ports
+### Added
+- **Release workflow** (`.github/workflows/release.yml`): builds the `mewtwo_fast` wheel (manylinux2014,
+  macOS universal2, Windows) and the `mewtwo-portscan` binary for each, smoke-tests them and writes
+  SHA-256 checksums. A pushed `v*` tag creates a *draft* release; pull requests that touch `rust/` only
+  build.
+- **`scripts/install-windows.ps1`**: one script that checks prerequisites, clones, makes a venv,
+  installs, builds the Rust parts, runs pytest and cargo test, and smoke-tests against the local lab.
+  CI runs it on Windows PowerShell 5.1.
+- **cargo-fuzz targets** (`rust/fuzz`) for the glob translator, the scope matcher and the port-list
+  parser; CI runs each for a minute.
+- The port scanner tries ports side by side on threads (`--max-in-flight`, default 32) while keeping
+  to the rate limit, knows nmap's top 1000 ports (`--ports top1000`), and the recon run scans up to 4
+  hosts at once with the rate limit split between them. Each attempt reaches `requests.jsonl` as it
+  happens. Services and versions are named from SSH, SMTP, FTP, POP3, IMAP and VNC greetings.
+- CI runs the Rust tests on Linux, macOS and Windows.
+
+### Changed
+- **The JS endpoint regex is bounded** (`[^;]{0,200}?` instead of `[^;]*`), so the Python scan can no
+  longer be stalled by hostile JavaScript (a 104 KB file: about 4.5 s before, under 20 ms now). Paths
+  more than 200 characters after an `import`/`fetch`/`require` call are no longer reported.
+- **One HTTP client per step**: the crawl, the JS sweep, tech fingerprinting and liveness probes reuse
+  one guarded client instead of opening one per request (no fresh TLS handshake each time).
+- **AI triage no longer blocks the event loop**: hunt checks and `hunt explore` run the Claude calls in
+  a worker thread, so the dashboard and other requests keep moving during each call.
+- Port scans on Windows wait 2.5 s per connection (Windows takes about 2 s to report a refused one).
+- On Windows without symlink rights, the active workspace is stored in a `current` file.
+- `mewtwo-portscan` next to the running Python (in a venv's `bin`/`Scripts`) is found without `PATH`.
+
 ## Unreleased — Rust ports
 ### Added
 - **`mewtwo-portscan`, a Rust port scanner** (`rust/portscan`, standard library only). `recon ports` and

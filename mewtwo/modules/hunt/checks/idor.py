@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import re
 
 import httpx
@@ -60,7 +62,7 @@ class IDORCheck(BaseCheck):
                     )
 
                     if ai:
-                        triage = ai.triage_finding(
+                        triage = await asyncio.to_thread(ai.triage_finding,
                             check_name=self.name,
                             vector_url=new_url,
                             evidence=evidence,

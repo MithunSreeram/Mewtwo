@@ -48,8 +48,7 @@ async def crawl(
     async def fetch(url: str, current_depth: int) -> list[tuple[str, int]]:
         async with sem:
             try:
-                async with guard.client(timeout=10) as client:
-                    resp = await client.get(url)
+                resp = await http.get(url)
             except Exception:
                 return []
 
@@ -89,6 +88,15 @@ async def crawl(
                 next_urls.append((abs_url, current_depth + 1))
             return next_urls
 
+    # One client for the whole crawl: connections are reused instead of a new TLS handshake per page.
+    async with guard.client(timeout=10) as http:
+        await _crawl_loop(queue, visited, results, fetch, max_urls, concurrency)
+
+    console.print(f"  [dim]Crawled {len(results)} URLs[/dim]")
+    return results
+
+
+async def _crawl_loop(queue, visited, results, fetch, max_urls, concurrency) -> None:
     while queue and len(results) < max_urls:
         batch = []
         while queue and len(batch) < concurrency:
@@ -106,9 +114,6 @@ async def crawl(
             for link, d in new_links:
                 if link not in visited:
                     queue.append((link, d))
-
-    console.print(f"  [dim]Crawled {len(results)} URLs[/dim]")
-    return results
 
 
 def extract_hrefs(html: str) -> list[str]:

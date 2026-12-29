@@ -87,8 +87,10 @@ Two scanners, picked in this order:
    mewtwo-portscan --host app.example.com --ports 22,80,443 --rate 5 --timeout-ms 1500 --banner --json
    ```
 
-   It tries a TCP connection to each port, at most `--rate` per second (the program's rate limit), and
-   prints one JSON line per port:
+   It starts a TCP connection to each port at most `--rate` times per second (the program's rate limit),
+   each on its own thread (up to `--max-in-flight`, default 32, at once), so a port that never answers
+   doesn't hold up the rest. It prints one JSON line per port as each one finishes, and Python logs it
+   right away:
 
    ```json
    {"host": "app.example.com", "ip": "203.0.113.7", "port": 22, "state": "open", "banner": "SSH-2.0-OpenSSH_9.6", "elapsed_ms": 41}
@@ -96,9 +98,11 @@ Two scanners, picked in this order:
 
    `state` is `open`, `closed` (the host answered with a reset) or `filtered` (no answer). Python writes
    each line to `requests.jsonl` as a `TCP` request and saves the open ports. `--banner` only waits for a
-   greeting (SSH, SMTP, FTP send one); the scanner never sends a byte. `top_ports` up to 100 means nmap's
-   top 100 ports; above that, those plus 1-1024. In `--dry-run` nothing is scanned and each port is
-   logged as `dry-run`.
+   greeting (SSH, SMTP, FTP send one), and Python names the service and version from it; the scanner
+   never sends a byte. `top_ports` up to 100 means nmap's top 100 ports, above that nmap's top 1000
+   (`--ports top100` / `top1000`). In `--dry-run` nothing is scanned and each port is logged as
+   `dry-run`. In a recon run, up to 4 hosts are scanned side by side and share the rate limit, so the
+   total stays within it.
 
 2. **nmap**, when the Rust scanner isn't installed or `MEWTWO_PORTSCANNER=nmap` is set:
    `nmap -sV --top-ports=N --open -T4 -oX - host`, parsed from XML with `xml.etree.ElementTree`.

@@ -12,6 +12,8 @@ An escaped reflection (``&lt;``, ``&quot;``) or a bare string echoed in plain te
 
 from __future__ import annotations
 
+import asyncio
+
 import re
 import secrets
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
@@ -98,7 +100,7 @@ class XSSCheck(BaseCheck):
                 evidence = self._evidence_snippet(f"GET {req.url}", f"HTTP {resp.status_code}\n{_around(resp.text, payload)}")
                 severity = "medium"
                 if ai:
-                    triage = ai.triage_finding(self.name, str(req.url), evidence)
+                    triage = await asyncio.to_thread(ai.triage_finding, self.name, str(req.url), evidence)
                     if not triage.get("is_finding"):
                         continue
                     severity = triage.get("severity", severity)

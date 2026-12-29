@@ -7,7 +7,7 @@ import re
 import uuid
 from urllib.parse import urljoin
 
-import httpx  # noqa: F401
+import httpx
 
 from ... import guard
 from ...fast import Bank
@@ -33,8 +33,11 @@ _SECRET_PATTERNS: list[tuple[str, str, str]] = [
     ("mailchimp", r'[0-9a-f]{32}-us[0-9]+', "medium"),
 ]
 
+# The gap between the call and the path is bounded ({0,200}?, the nearest path first). The old
+# unbounded [^;]* took quadratic time on long JavaScript without semicolons: a hostile 104 KB file
+# held the scan for seconds. Paths more than 200 characters after the call are no longer reported.
 _JS_URL_RE = re.compile(
-    r'(?:import|require|fetch|axios|XMLHttpRequest)[^;]*["\']([/][^"\'?\s]+)["\']',
+    r'(?:import|require|fetch|axios|XMLHttpRequest)[^;]{0,200}?["\']([/][^"\'?\s]+)["\']',
     re.I,
 )
 
@@ -47,11 +50,12 @@ _LINK_RE = re.compile(r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\']', re.I)
 async def analyze_js_file(
     target_id: str,
     js_url: str,
+    client: httpx.AsyncClient | None = None,
 ) -> list[JSSecret]:
-    """Download and analyze a JS file for secrets and endpoints."""
+    """Download and analyze a JS file for secrets and endpoints (reusing ``client`` if given)."""
     try:
-        async with guard.client(timeout=20) as client:
-            resp = await client.get(js_url)
+        async with guard.shared_client(client, timeout=20) as http:
+            resp = await http.get(js_url, timeout=20)
             if resp.status_code != 200:
                 return []
             content = resp.text
@@ -133,18 +137,20 @@ async def find_js_files(base_url: str, html: str) -> list[str]:
     return js_urls
 
 
-async def analyze_page_js(target_id: str, page_url: str) -> list[JSSecret]:
-    """Fetch a page, find all JS files, analyze each one."""
-    try:
-        async with guard.client(timeout=15) as client:
-            resp = await client.get(page_url)
+async def analyze_page_js(
+    target_id: str, page_url: str, client: httpx.AsyncClient | None = None
+) -> list[JSSecret]:
+    """Fetch a page, find all JS files, analyze each one, all over one client."""
+    async with guard.shared_client(client, timeout=20) as http:
+        try:
+            resp = await http.get(page_url, timeout=15)
             html = resp.text
-    except Exception:
-        return []
+        except Exception:
+            return []
 
-    js_files = await find_js_files(page_url, html)
-    all_secrets: list[JSSecret] = []
-    for js_url in js_files[:20]:  # Cap at 20 JS files per page
-        secrets = await analyze_js_file(target_id, js_url)
-        all_secrets.extend(secrets)
-    return all_secrets
+        js_files = await find_js_files(page_url, html)
+        all_secrets: list[JSSecret] = []
+        for js_url in js_files[:20]:  # Cap at 20 JS files per page
+            secrets = await analyze_js_file(target_id, js_url, client=http)
+            all_secrets.extend(secrets)
+        return all_secrets

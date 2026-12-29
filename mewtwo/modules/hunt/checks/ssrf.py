@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import re
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
@@ -86,7 +88,7 @@ class SSRFCheck(BaseCheck):
 
                     severity = "critical"
                     if ai:
-                        triage = ai.triage_finding(self.name, test_url, evidence)
+                        triage = await asyncio.to_thread(ai.triage_finding, self.name, test_url, evidence)
                         if not triage.get("is_finding"):
                             continue
                         severity = triage.get("severity", "critical")

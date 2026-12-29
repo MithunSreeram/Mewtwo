@@ -1,0 +1,39 @@
+[package]
+name = "mewtwo-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "cargo-fuzz targets for the glob translator, the scope matcher and the port-list parser"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+regex = "1.13"
+mewtwo-fast = { path = "../fast", default-features = false }
+mewtwo-portscan = { path = "../portscan" }
+
+# Kept out of the main workspace: cargo-fuzz needs nightly Rust, the rest of the code doesn't.
+[workspace]
+
+[[bin]]
+name = "glob"
+path = "fuzz_targets/glob.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scope"
+path = "fuzz_targets/scope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ports"
+path = "fuzz_targets/ports.rs"
+test = false
+doc = false
+bench = false
