@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import re
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
@@ -71,7 +73,7 @@ class SQLiCheck(BaseCheck):
                     )
                     severity = "high"
                     if ai:
-                        triage = ai.triage_finding(self.name, test_url, evidence)
+                        triage = await asyncio.to_thread(ai.triage_finding, self.name, test_url, evidence)
                         if not triage.get("is_finding"):
                             continue
                         severity = triage.get("severity", "high")
@@ -126,7 +128,7 @@ class SQLiCheck(BaseCheck):
                         f"{len(false_resp.text)} bytes\nDifference: {len_diff} bytes"
                     )
                     if ai:
-                        triage = ai.triage_finding(self.name, url, evidence)
+                        triage = await asyncio.to_thread(ai.triage_finding, self.name, url, evidence)
                         if not triage.get("is_finding"):
                             continue
 

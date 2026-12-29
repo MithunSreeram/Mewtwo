@@ -1,10 +1,13 @@
 //! Command-line entry point. See `--help` and lib.rs for what the scanner does.
 
 use std::process::ExitCode;
-use std::thread::sleep;
+use std::sync::mpsc;
+use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
-use mewtwo_portscan::{parse_ports, probe, resolve, to_json_line, validate_host, State};
+use mewtwo_portscan::{
+    parse_ports, probe, resolve, to_json_line, validate_host, PortResult, State,
+};
 
 const HELP: &str = "\
 mewtwo-portscan: rate-limited TCP connect scan of one host
@@ -15,11 +18,12 @@ USAGE:
 
 OPTIONS:
     --host HOST        Host name or IP address to scan (one host per run)
-    --ports SPEC       Ports: top100, 22,80,443, 8000-8100, or a mix (default: top100)
+    --ports SPEC       Ports: top100, top1000, 22,80,443, 8000-8100, or a mix (default: top100)
     --rate N           Most connection attempts per second (default: 5, max: 10000)
     --timeout-ms N     How long to wait for each connection (default: 1500)
     --banner           After connecting, wait briefly for the service's greeting
     --banner-ms N      How long to wait for that greeting (default: 500)
+    --max-in-flight N  Most connections open at once (default: 32)
     --json             Print one JSON object per port instead of a table
     --expand           Print the port list SPEC stands for, comma-separated, and exit
     -h, --help         Show this help
@@ -35,6 +39,7 @@ struct Options {
     timeout_ms: u64,
     banner: bool,
     banner_ms: u64,
+    max_in_flight: usize,
     json: bool,
     expand: bool,
 }
@@ -47,6 +52,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         timeout_ms: 1500,
         banner: false,
         banner_ms: 500,
+        max_in_flight: 32,
         json: false,
         expand: false,
     };
@@ -64,6 +70,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             "--rate" => opts.rate = parse_number(flag, &value()?)?,
             "--timeout-ms" => opts.timeout_ms = parse_number(flag, &value()?)? as u64,
             "--banner-ms" => opts.banner_ms = parse_number(flag, &value()?)? as u64,
+            "--max-in-flight" => opts.max_in_flight = parse_number(flag, &value()?)? as usize,
             "--banner" => opts.banner = true,
             "--json" => opts.json = true,
             "--expand" => opts.expand = true,
@@ -76,6 +83,9 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     }
     if opts.timeout_ms == 0 || opts.timeout_ms > 60_000 {
         return Err("--timeout-ms must be from 1 to 60000.".to_string());
+    }
+    if opts.max_in_flight == 0 || opts.max_in_flight > 1024 {
+        return Err("--max-in-flight must be from 1 to 1024.".to_string());
     }
     if opts.banner_ms > 10_000 {
         return Err("--banner-ms must be at most 10000.".to_string());
@@ -126,18 +136,20 @@ fn run(args: &[String]) -> Result<(), String> {
     // Attempt number k may start no earlier than k * interval after the first one.
     let interval = Duration::from_secs_f64(1.0 / opts.rate);
     let started = Instant::now();
-    let mut open = 0;
 
     if !opts.json {
         println!("Scanning {host} ({ip}), {} ports, at most {} per second", ports.len(), opts.rate);
     }
-    for (k, &port) in ports.iter().enumerate() {
-        let slot = started + interval.mul_f64(k as f64);
-        let now = Instant::now();
-        if slot > now {
-            sleep(slot - now);
-        }
-        let result = probe(ip, port, timeout, banner_wait);
+
+    // Each connection attempt runs on its own thread, so a port that never answers (filtered)
+    // doesn't hold up the next one. The rate limit decides when each attempt *starts*;
+    // `max_in_flight` caps how many are open at once. Results come back over a channel
+    // (Rust Book chapter 16) and are printed as they arrive, so the order can differ from the
+    // port list.
+    let (tx, rx) = mpsc::channel::<PortResult>();
+    let mut in_flight = 0;
+    let mut open = 0;
+    let mut report = |result: PortResult| {
         if result.state == State::Open {
             open += 1;
         }
@@ -146,6 +158,37 @@ fn run(args: &[String]) -> Result<(), String> {
         } else if result.state == State::Open {
             println!("{:>5}/tcp  open  {}", result.port, result.banner);
         }
+    };
+    for (k, &port) in ports.iter().enumerate() {
+        // Attempt number k may start no earlier than k * interval after the first one.
+        let slot = started + interval.mul_f64(k as f64);
+        let now = Instant::now();
+        if slot > now {
+            sleep(slot - now);
+        }
+        while in_flight >= opts.max_in_flight {
+            // `recv` only fails once every sender is gone, which can't happen while we hold `tx`.
+            let result = rx.recv().map_err(|e| e.to_string())?;
+            in_flight -= 1;
+            report(result);
+        }
+        // `tx.clone()` gives the new thread its own sender; `move` hands it (and the copies of
+        // `ip`, `port` and the durations) to the thread, which owns them from then on.
+        let tx = tx.clone();
+        thread::spawn(move || {
+            // If the receiver is gone the program is exiting anyway, so a failed send is fine.
+            let _ = tx.send(probe(ip, port, timeout, banner_wait));
+        });
+        in_flight += 1;
+        while let Ok(result) = rx.try_recv() {
+            in_flight -= 1;
+            report(result);
+        }
+    }
+    // Drop our own sender: once every thread has sent its result and finished, the loop ends.
+    drop(tx);
+    for result in rx {
+        report(result);
     }
     if !opts.json {
         println!(

@@ -66,12 +66,14 @@ async def enumerate_active(domain: str) -> list[str]:
         return []
 
 
-async def probe_alive(hostname: str) -> tuple[bool, int | None]:
-    """HTTP probe to check if subdomain is alive."""
+async def probe_alive(
+    hostname: str, client: httpx.AsyncClient | None = None
+) -> tuple[bool, int | None]:
+    """HTTP probe to check if subdomain is alive (reusing ``client`` if given)."""
     for scheme in ("https", "http"):
         try:
-            async with guard.client(timeout=8) as client:
-                resp = await client.get(f"{scheme}://{hostname}")
+            async with guard.shared_client(client, timeout=8) as http:
+                resp = await http.get(f"{scheme}://{hostname}", timeout=8)
                 return True, resp.status_code
         except Exception:
             continue
@@ -105,7 +107,7 @@ async def run_subdomain_enum(
     subs: list[Subdomain] = []
 
     async def probe_and_build(hostname: str) -> Subdomain:
-        alive, code = await probe_alive(hostname)
+        alive, code = await probe_alive(hostname, client=http)
         return Subdomain(
             id=str(uuid.uuid4()),
             target_id=target_id,
@@ -123,7 +125,9 @@ async def run_subdomain_enum(
         async with sem:
             return await probe_and_build(hostname)
 
-    subs = await asyncio.gather(*[bounded_probe(h) for h in all_hosts])
+    # One client for every probe, so hosts on the same server share connections.
+    async with guard.client(timeout=8) as http:
+        subs = await asyncio.gather(*[bounded_probe(h) for h in all_hosts])
     alive_count = sum(1 for s in subs if s.is_alive)
     console.print(f"  [success]{alive_count}/{len(subs)} hosts alive[/success]")
     return list(subs)

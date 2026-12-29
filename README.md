@@ -90,6 +90,20 @@ Verify the install:
 mewtwo --version
 ```
 
+### Windows: one script
+
+`scripts/install-windows.ps1` checks the prerequisites (and prints the `winget` command for any
+that are missing, for you to run), clones Mewtwo, makes a `.venv`, installs everything, builds
+the Rust parts, runs the tests and a smoke test against the local lab. It needs no admin rights
+and changes no system settings:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
+```
+
+Mewtwo also works on Windows without Developer Mode: where symlinks aren't allowed, the active
+workspace is kept in a small `current` file instead.
+
 ### Optional: the Rust parts
 
 Mewtwo runs the same without these; each one has a Python fallback that is used when it isn't
@@ -100,12 +114,18 @@ pip install ./rust/fast                  # mewtwo_fast: JS/HTML content scan and
 cargo install --path rust/portscan       # mewtwo-portscan: rate-limited port scanner, used instead of nmap
 ```
 
+Without a Rust toolchain: once a release is published, its page has a `mewtwo_fast` wheel and a
+`mewtwo-portscan` binary for Linux, macOS and Windows, with SHA-256 checksums (built by
+`.github/workflows/release.yml`). `pip install` the wheel, and put the binary on `PATH` or in your
+venv's `bin`/`Scripts` folder.
+
 - **`mewtwo_fast`** runs the JS secret and endpoint scan and the crawler's link and form extraction in
   Rust (much faster on big bundles, and hostile JavaScript can't stall it), and compiles the scope rules
   once. Tests compare it with the Python code on thousands of random inputs and fail on any difference.
 - **`mewtwo-portscan`** is a TCP connect scanner. Unlike nmap it keeps to the program's rate limit, and
-  every connection attempt is written to `requests.jsonl`. It doesn't do nmap's `-sV` version detection;
-  set `MEWTWO_PORTSCANNER=nmap` to use nmap instead.
+  every connection attempt is written to `requests.jsonl` as it happens. It names SSH, SMTP, FTP, POP3,
+  IMAP and VNC services (with versions) from the greeting they send, but doesn't probe like nmap's
+  `-sV`; set `MEWTWO_PORTSCANNER=nmap` to use nmap instead.
 
 ---
 
@@ -452,6 +472,7 @@ Only test programs you're authorised to test, within their published scope and r
 pip install -e ".[dev]"
 pytest -q                     # runs against a local vulnerable lab (127.0.0.1 only)
 cd rust && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd rust/fuzz && cargo +nightly fuzz run glob -- -max_total_time=60   # also: scope, ports (needs cargo-fuzz)
 python -m tests.lab.app       # start the lab by hand on http://127.0.0.1:8088
 ```
 

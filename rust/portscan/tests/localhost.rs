@@ -30,7 +30,9 @@ fn finds_open_and_closed_ports_with_banner() {
 
     let out = scanner()
         .args(["--host", "127.0.0.1", "--ports", &format!("{open},{closed}")])
-        .args(["--rate", "50", "--timeout-ms", "1000", "--banner", "--json"])
+        // Windows retries a refused connection for about two seconds before reporting it, so
+        // the timeout must be longer than that for the closed port to read as closed.
+        .args(["--rate", "50", "--timeout-ms", "4000", "--banner", "--json"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -76,4 +78,41 @@ fn refuses_bad_input_with_exit_code_2() {
         let out = scanner().args(&args).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
     }
+}
+
+#[test]
+fn slow_ports_are_tried_side_by_side() {
+    // Ten listeners that accept but never speak. With --banner each attempt waits 500 ms for a
+    // greeting, so one at a time would take 5 s; side by side it takes a little over 0.5 s.
+    let listeners: Vec<TcpListener> =
+        (0..10).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
+    let ports: Vec<String> =
+        listeners.iter().map(|l| l.local_addr().unwrap().port().to_string()).collect();
+    let started = Instant::now();
+    let out = scanner()
+        .args(["--host", "127.0.0.1", "--ports", &ports.join(","), "--rate", "100"])
+        .args(["--banner", "--banner-ms", "500", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.matches("\"state\": \"open\"").count(), 10, "{text}");
+    assert!(started.elapsed() < Duration::from_millis(2500), "{:?}", started.elapsed());
+    drop(listeners);
+}
+
+#[test]
+fn max_in_flight_one_tries_ports_one_at_a_time() {
+    let listeners: Vec<TcpListener> =
+        (0..4).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
+    let ports: Vec<String> =
+        listeners.iter().map(|l| l.local_addr().unwrap().port().to_string()).collect();
+    let started = Instant::now();
+    let out = scanner()
+        .args(["--host", "127.0.0.1", "--ports", &ports.join(","), "--rate", "100"])
+        .args(["--banner", "--banner-ms", "300", "--max-in-flight", "1", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(started.elapsed() >= Duration::from_millis(1150), "{:?}", started.elapsed());
 }

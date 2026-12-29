@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 
 from .base import BaseCheck, FindingDraft
@@ -76,7 +78,7 @@ class CORSCheck(BaseCheck):
                 )
 
                 if ai:
-                    triage = ai.triage_finding(self.name, url, evidence)
+                    triage = await asyncio.to_thread(ai.triage_finding, self.name, url, evidence)
                     if not triage.get("is_finding"):
                         continue
                     severity = triage.get("severity", severity)

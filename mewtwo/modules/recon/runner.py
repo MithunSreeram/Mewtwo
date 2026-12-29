@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+from ... import guard
 from ...db import get_db
 from ...models.target import Target
 from ...storage.recon import ReconRepository
 from ...utils.console import console, info, success, warn
 from .subdomains import run_subdomain_enum
-from .ports import scan_ports
+from .ports import scan_many
 from .tech import fingerprint_url
 from .crawler import crawl
 from .js_analyzer import analyze_page_js
@@ -52,9 +53,8 @@ async def run_full_recon(
         alive_subs = repo.subdomains_for(target.id)
         alive_hosts = [s["hostname"] for s in alive_subs if s.get("is_alive")][:10]
         all_ports = []
-        from ... import guard
-
         scope = guard.policy().scope
+        to_scan = []
         for host in alive_hosts:
             if not (scope.allows(f"https://{host}/") and scope.allows(f"http://{host}/")):
                 warn(f"Skipping port scan of {host}: not fully in scope")
@@ -62,7 +62,9 @@ async def run_full_recon(
             if guard.policy().dry_run:
                 info(f"[dry-run] would port-scan {host}")
                 continue
-            ports = await scan_ports(target.id, host)
+            to_scan.append(host)
+        # Hosts are scanned side by side; the rate limit is shared between them.
+        for ports in (await scan_many(target.id, to_scan)).values():
             all_ports.extend(ports)
             for p in ports:
                 repo.upsert_port(p)
@@ -75,14 +77,15 @@ async def run_full_recon(
         alive_subs = repo.subdomains_for(target.id)
         alive_hosts = [s["hostname"] for s in alive_subs if s.get("is_alive")]
         all_techs = []
-        for host in alive_hosts[:20]:
-            for scheme in ("https", "http"):
-                techs = await fingerprint_url(target.id, f"{scheme}://{host}")
-                if techs:
-                    for t in techs:
-                        repo.upsert_tech(t)
-                    all_techs.extend(techs)
-                    break
+        async with guard.client(timeout=15) as http:
+            for host in alive_hosts[:20]:
+                for scheme in ("https", "http"):
+                    techs = await fingerprint_url(target.id, f"{scheme}://{host}", client=http)
+                    if techs:
+                        for t in techs:
+                            repo.upsert_tech(t)
+                        all_techs.extend(techs)
+                        break
         summary["technologies"] = len(all_techs)
         if all_techs:
             success(f"Technologies: {len(all_techs)} fingerprinted")
@@ -113,15 +116,16 @@ async def run_full_recon(
         all_secrets = []
         alive_subs = repo.subdomains_for(target.id)
         alive_hosts = [s["hostname"] for s in alive_subs if s.get("is_alive")][:10]
-        for host in alive_hosts:
-            secrets = []
-            for scheme in ("https", "http"):
-                secrets = await analyze_page_js(target.id, f"{scheme}://{host}")
-                if secrets:
-                    break
-            for s in secrets:
-                repo.upsert_js_secret(s)
-            all_secrets.extend(secrets)
+        async with guard.client(timeout=20) as http:
+            for host in alive_hosts:
+                secrets = []
+                for scheme in ("https", "http"):
+                    secrets = await analyze_page_js(target.id, f"{scheme}://{host}", client=http)
+                    if secrets:
+                        break
+                for s in secrets:
+                    repo.upsert_js_secret(s)
+                all_secrets.extend(secrets)
         summary["js_secrets"] = len(all_secrets)
         if all_secrets:
             success(f"JS secrets/endpoints: {len(all_secrets)} found")

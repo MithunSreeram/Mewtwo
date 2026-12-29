@@ -16,6 +16,8 @@ Two limits never move, and the toolkit enforces them, not the model:
 
 from __future__ import annotations
 
+import asyncio
+
 import re
 import time
 from pathlib import Path
@@ -168,7 +170,7 @@ async def run_explore(
             if b_status < 0:
                 continue
 
-            tests = ai.plan_tests(
+            tests = await asyncio.to_thread(ai.plan_tests,
                 url=vector.url, parameters=vector.parameters, title=vector.title,
                 description=vector.description, baseline=b_body, tech_stack=tech_stack,
                 max_tests=max_tests, db_path=db_path,
@@ -234,8 +236,9 @@ async def _run_one_test(test, vector, http, ai, target_id, db_path, findings_rep
         f"Baseline status {b_status}, test status {status}\n\n"
         f"Response sample:\n{body[:1500]}"
     )
-    triage = ai.triage_finding(check_name=f"AI test: {vuln_class}", vector_url=url,
-                               evidence=evidence, db_path=db_path)
+    # The AI call blocks, so it runs in a worker thread and the event loop (and dashboard) keep going.
+    triage = await asyncio.to_thread(ai.triage_finding, check_name=f"AI test: {vuln_class}",
+                                     vector_url=url, evidence=evidence, db_path=db_path)
     if not triage.get("is_finding"):
         console.print(f"  [dim]{vuln_class}: triage did not confirm[/dim]")
         return None
