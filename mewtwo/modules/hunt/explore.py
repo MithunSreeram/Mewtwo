@@ -30,8 +30,10 @@ from ...db import get_db
 from ...models.finding import Finding, Severity, FindingStatus, Evidence
 from ...models.surface import AttackVector, VectorCategory
 from ...storage.findings import FindingRepository
+from ...storage.plan import PlanRepository
 from ...storage.surface import SurfaceRepository
 from ...utils.console import console, info, success, warn
+from ..plan import graph as plan_graph
 
 # A payload is dropped before it is sent if it matches any of these. They cover data destruction,
 # system changes and denial of service — the things a proof of concept must never do.
@@ -128,12 +130,14 @@ async def run_explore(
         return _json.loads(r.get("parameters_json") or "[]") or []
 
     # Only vectors with at least one parameter to inject into.
-    vectors = [AttackVector(
+    param_vectors = [AttackVector(
         id=r["id"], target_id=r["target_id"], category=VectorCategory(r["category"]),
         title=r["title"], description=r.get("description", ""), url=r["url"],
         parameters=_params(r), risk_rating=r.get("risk_rating", "medium"),
     ) for r in rows]
-    vectors = [v for v in vectors if v.parameters][:max_vectors]
+    param_vectors = [v for v in param_vectors if v.parameters]
+    vectors = param_vectors[:max_vectors]
+    by_id = {v.id: v for v in param_vectors}   # for plan mode: resolve an objective's vector by id
 
     if not vectors:
         info("No attack vectors with parameters to explore.")
@@ -150,44 +154,111 @@ async def run_explore(
     info(f"Exploring {len(vectors)} vector(s) with AI-generated tests"
          + (" [dry-run: nothing will be sent]" if dry else ""))
 
+    # Plan mode: when a committed plan exists, drive the ready frontier in priority order instead of
+    # looping vectors flat. A --vector-id filter or --dry-run keeps the flat path. Either way, every
+    # request still goes through _explore_one_vector → the guard, the denylist and the caps.
+    objectives = [] if (vector_id or dry) else PlanRepository(db).for_target(target_id)
+
     all_findings: list[Finding] = []
 
     async with guard.client(timeout=20.0) as http:
-        for vector in vectors:
-            console.print(f"\n[dim]Vector:[/dim] {vector.title[:60]}  [dim]{vector.parameters}[/dim]")
-
-            if dry:
-                console.print("  [dim][dry-run] would plan and test this endpoint[/dim]")
-                continue
-
-            # Baseline (all parameters benign) for the plan prompt and for proof comparison.
-            base_url = _build_url(vector.url, vector.parameters, vector.parameters[0], _BENIGN)
-            try:
-                b_status, b_body, b_elapsed = await _get(http, base_url)
-            except guard.OutOfScopeError:
-                warn("  baseline blocked by scope guard; skipping vector")
-                continue
-            if b_status < 0:
-                continue
-
-            tests = await asyncio.to_thread(ai.plan_tests,
-                url=vector.url, parameters=vector.parameters, title=vector.title,
-                description=vector.description, baseline=b_body, tech_stack=tech_stack,
-                max_tests=max_tests, db_path=db_path,
+        if objectives:
+            info(f"Driving explore from the committed plan ({len(objectives)} objective(s)); "
+                 "working the ready frontier in priority order.")
+            all_findings = await _explore_from_plan(
+                target_id, db_path, http, ai, findings_repo, evidence_dir, by_id,
+                tech_stack, max_vectors, max_tests,
             )
-            if not tests:
-                console.print("  [dim]No tests proposed[/dim]")
-                continue
-
-            for test in tests[:max_tests]:
-                finding = await _run_one_test(
-                    test, vector, http, ai, target_id, db_path,
-                    findings_repo, evidence_dir, (b_status, b_body, b_elapsed),
+        else:
+            for vector in vectors:
+                console.print(f"\n[dim]Vector:[/dim] {vector.title[:60]}  [dim]{vector.parameters}[/dim]")
+                if dry:
+                    console.print("  [dim][dry-run] would plan and test this endpoint[/dim]")
+                    continue
+                fs, _ = await _explore_one_vector(
+                    vector, http, ai, target_id, db_path, findings_repo,
+                    evidence_dir, tech_stack, max_tests,
                 )
-                if finding:
-                    all_findings.append(finding)
+                all_findings.extend(fs)
 
     success(f"Explore complete: {len(all_findings)} finding(s) from AI-generated tests")
+    return all_findings
+
+
+async def _explore_one_vector(vector, http, ai, target_id, db_path, findings_repo,
+                              evidence_dir, tech_stack, max_tests) -> tuple[list[Finding], str]:
+    """Test one vector end to end and return (findings, outcome).
+
+    outcome is 'blocked' when the scope guard or a request error stops the baseline (it never becomes
+    a finding), 'finding' when at least one test proved out, else 'no-finding'. Every request here
+    goes through ``http`` (the guarded client), and _run_one_test enforces the denylist and caps."""
+    base_url = _build_url(vector.url, vector.parameters, vector.parameters[0], _BENIGN)
+    try:
+        b_status, b_body, b_elapsed = await _get(http, base_url)
+    except guard.OutOfScopeError:
+        warn("  baseline blocked by scope guard; skipping vector")
+        return [], "blocked"
+    if b_status < 0:
+        return [], "blocked"
+
+    tests = await asyncio.to_thread(ai.plan_tests,
+        url=vector.url, parameters=vector.parameters, title=vector.title,
+        description=vector.description, baseline=b_body, tech_stack=tech_stack,
+        max_tests=max_tests, db_path=db_path,
+    )
+    if not tests:
+        console.print("  [dim]No tests proposed[/dim]")
+        return [], "no-finding"
+
+    found: list[Finding] = []
+    for test in tests[:max_tests]:
+        finding = await _run_one_test(
+            test, vector, http, ai, target_id, db_path,
+            findings_repo, evidence_dir, (b_status, b_body, b_elapsed),
+        )
+        if finding:
+            found.append(finding)
+    return found, ("finding" if found else "no-finding")
+
+
+async def _explore_from_plan(target_id, db_path, http, ai, findings_repo, evidence_dir,
+                             by_id, tech_stack, max_vectors, max_tests) -> list[Finding]:
+    """Work the plan's ready frontier, one objective at a time, re-reading the frontier after each.
+
+    Each objective resolves to its own AttackVector by id — the plan never carries a URL, so Mewtwo
+    builds the request from the vector's own host and path and the guard sees the vector's origin.
+    The objective's outcome (finding / no-finding / blocked) is persisted, so a confirmed finding
+    unblocks dependents on the next pass. ``max_vectors`` bounds how many objectives one run works."""
+    plan_repo = PlanRepository(get_db(db_path))
+    all_findings: list[Finding] = []
+    worked = 0
+    while worked < max_vectors:
+        objectives = plan_repo.for_target(target_id)
+        frontier = plan_graph.ready_frontier(objectives)
+        if not frontier:
+            break
+        obj = frontier[0]
+        vector = by_id.get(obj.vector_id)
+        if vector is None:
+            warn(f"  objective '{obj.title[:50]}' names vector {obj.vector_id} with no testable "
+                 "parameters; marking blocked")
+            obj.status, obj.outcome = "blocked", "blocked"
+            plan_repo.upsert(obj)
+            worked += 1
+            continue
+        console.print(f"\n[dim]Objective [{obj.priority}]:[/dim] {obj.title[:58]}  "
+                      f"[dim]{obj.bug_class} · {vector.parameters}[/dim]")
+        fs, outcome = await _explore_one_vector(
+            vector, http, ai, target_id, db_path, findings_repo,
+            evidence_dir, tech_stack, max_tests,
+        )
+        obj.status = "blocked" if outcome == "blocked" else "passed"
+        obj.outcome = outcome
+        if outcome == "finding":
+            obj.signals = sorted(set(obj.signals) | set(obj.confirms_signal))
+        plan_repo.upsert(obj)
+        all_findings.extend(fs)
+        worked += 1
     return all_findings
 
 

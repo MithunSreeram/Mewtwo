@@ -278,6 +278,36 @@ class AIClient:
         )
         return result.get("tests", [])
 
+    def plan_campaign(
+        self,
+        vectors: list[dict],
+        chain_hints: list[dict],
+        tech_stack: list[str],
+        max_objectives: int = 20,
+        db_path: Path | None = None,
+    ) -> list[dict]:
+        """Sequence the mapped attack vectors into an ordered objective graph (judgment tier).
+
+        Reasoning only — sends no traffic. Returns the raw objective dicts; the caller (modules/plan)
+        validates every one as a DAG and asserts each references a known vector id and carries no URL.
+        The model never chooses a URL or host."""
+        from .prompts import plan_campaign_system, plan_campaign_user
+        from .tools import CAMPAIGN_PLAN_TOOL
+
+        if not vectors:
+            return []
+
+        system = plan_campaign_system(self.workspace_context_snippet(db_path))
+        user_msg = plan_campaign_user(vectors, chain_hints, tech_stack, max_objectives)
+        result = self.complete_with_tool(
+            system=system,
+            messages=[{"role": "user", "content": user_msg}],
+            tool=CAMPAIGN_PLAN_TOOL,
+            max_tokens=8096,
+            task="campaign_plan",
+        )
+        return result.get("objectives", [])
+
     def suggest_ideas(self, context: dict, max_ideas: int = 10) -> dict:
         """Ranked hypotheses from stored data only (see modules/ideas/board.analyst_context)."""
         import json as _json

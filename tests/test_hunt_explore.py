@@ -117,3 +117,63 @@ def test_dry_run_sends_nothing_and_asks_the_model_nothing(hunted):
     assert ai.plan_calls == 0 and ai.triage_calls == 0
     assert _requests_log() == before, "dry-run sent a request"
     guard.configure(dry_run=False, policy=None)
+
+
+# ---------------------------------------------------------------------------
+# v1.5: when a committed plan exists, explore drives from its ready frontier.
+# The guard, the denylist and the caps are unchanged — only the order of work is.
+# ---------------------------------------------------------------------------
+
+def _vector_on(db, target_id, path):
+    """The mapped vector whose URL contains `path` (e.g. '/greet'), with its parameters."""
+    from mewtwo.storage.surface import SurfaceRepository
+    for v in SurfaceRepository(db).for_target(target_id):
+        if path in v["url"] and v.get("parameters"):
+            return v
+    raise AssertionError(f"no mapped vector on {path!r} with parameters")
+
+
+def test_explore_drives_from_a_committed_plan(hunted):
+    from mewtwo.storage.plan import PlanRepository
+    from mewtwo.modules.plan.objective import Objective
+
+    db, target_id = _setup(hunted)
+    greet = _vector_on(db, target_id, "/greet")   # the SSTI-prone endpoint
+    PlanRepository(db).upsert(Objective(
+        target_id=target_id, vector_id=greet["id"], bug_class="SSTI",
+        title="probe greet for template injection", priority=1,
+        confirms_signal=["ssti_confirmed"]))
+
+    findings = asyncio.run(run_explore(target_id, config.db_path(), FakeAI(),
+                                       evidence_dir=config.evidence_dir()))
+    assert any("/greet" in f.url for f in findings), "plan-driven explore should test the planned vector"
+
+    obj = PlanRepository(db).for_target(target_id)[0]
+    assert obj.status == "passed" and obj.outcome == "finding"
+    assert "ssti_confirmed" in obj.signals, "a finding should confirm the objective's signal"
+
+
+def test_plan_objective_blocked_by_scope_guard_is_never_a_finding(hunted):
+    from mewtwo.storage.plan import PlanRepository
+    from mewtwo.modules.plan.objective import Objective
+
+    db, target_id = _setup(hunted)
+    vid = "aiplan-oos"
+    row = dict(next(db["attack_vectors"].rows))
+    row.update({"id": vid, "url": "http://169.254.169.254/latest?x=1",
+                "parameters_json": json.dumps(["x"]), "category": "ssrf", "checked": 0})
+    db["attack_vectors"].insert(row, pk="id", replace=True)
+    PlanRepository(db).upsert(Objective(
+        target_id=target_id, vector_id=vid, bug_class="SSRF",
+        title="reach cloud metadata", priority=1))
+
+    ai = FakeAI()
+    findings = asyncio.run(run_explore(target_id, config.db_path(), ai,
+                                       evidence_dir=config.evidence_dir()))
+    assert findings == []
+    assert ai.plan_calls == 0, "planning should not run once the baseline is blocked"
+
+    obj = next(o for o in PlanRepository(db).for_target(target_id) if o.vector_id == vid)
+    assert obj.status == "blocked" and obj.outcome == "blocked"   # a scope block is never a finding
+    log = _requests_log()
+    assert "169.254.169.254" in log and '"blocked"' in log

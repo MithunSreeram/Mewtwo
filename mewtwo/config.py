@@ -134,6 +134,7 @@ DEFAULT_EFFORT = {
     "ask": "medium",
     "ideas": "high",
     "attack_chains": "high",      # the one call that has to reason across findings
+    "campaign_plan": "high",      # sequence the whole surface into an ordered PoC objective graph
 }
 
 

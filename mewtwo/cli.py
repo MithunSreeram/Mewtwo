@@ -400,6 +400,7 @@ def requests_cmd(last):
 
 from .modules.recon.cli import recon_group
 from .modules.surface.cli import surface_group
+from .modules.plan.cli import plan_group
 from .modules.hunt.cli import hunt_group
 from .modules.findings.cli import findings_group
 from .modules.report.cli import report_group
@@ -412,6 +413,7 @@ from .modules.auto.cli import auto_cmd
 
 cli.add_command(recon_group)
 cli.add_command(surface_group)
+cli.add_command(plan_group)
 cli.add_command(hunt_group)
 cli.add_command(findings_group)
 cli.add_command(report_group)
