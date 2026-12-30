@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — scan report generator
+### Added
+- **`mewtwo report scan`** — one shareable write-up for the whole engagement. Confirmed findings are
+  grouped into unique bugs (the same issue across several endpoints becomes one section that lists every
+  affected location), ordered by triage priority, each with reproduction steps and a ready-to-run `curl`
+  PoC built from the saved request. Session cookies/tokens in the curl are shown as placeholders, so the
+  report is safe to share as-is. Renders Markdown, HTML and PDF; writes files only and submits nothing.
+- **Triage seam (`mewtwo/modules/report/clusters.py`).** The scan report reads its grouping from the
+  findings dedup/triage module when present (a `finding_clusters` table, or a `cluster_id` column on
+  `findings`, with optional `rank`/`confidence`), and falls back to grouping by `(vuln_class, host)`
+  until then — so it slots onto that module the moment it lands without depending on it to build now.
+- Run guide `docs/REPORTING.md` (install → scan → confirm → report) and a one-line `pipx` install.
+
+### Changed
+- `report.builder` factors AI write-up enrichment and the executive summary into shared helpers
+  (`enrich_findings`, `build_executive_summary`); `report generate` and `report scan` reuse both, so a
+  second report over the same findings still pays nothing. No change to `report generate`'s output.
+
 ## Unreleased — follow-ups to the Rust ports
 ### Added
 - **Release workflow** (`.github/workflows/release.yml`): builds the `mewtwo_fast` wheel (manylinux2014,

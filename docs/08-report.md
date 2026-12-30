@@ -197,3 +197,42 @@ Check the template: if it has `<link rel="stylesheet" href="style.css">` and
 `style.css` is not embedded or served from a local server, the browser loads
 nothing. The fix is either to embed styles inline in the template or open the
 report through a local server (`python -m http.server 8000` in the reports dir).
+
+---
+
+## clusters.py — the scan report's triage seam
+
+`mewtwo report scan` produces one shareable write-up for the whole engagement, where each section is a
+**unique bug** rather than one finding row. `clusters.py` turns the flat list of confirmed findings into
+ordered `FindingCluster`s and is the single seam the report reads grouping from:
+
+1. a `finding_clusters` table (written by the findings dedup/triage module) —
+   columns `cluster_id, finding_id, is_primary?, rank?, confidence?`, lower `rank` sorts first;
+2. a `cluster_id` column on `findings` (optional `triage_rank`, `triage_confidence`);
+3. fallback when neither is present: group by `(vuln_class, host)`, ordered by severity.
+
+This is why the report can be built and tested before the triage module lands, and picks up real
+clusters automatically once it does. The module is read-only — it never writes to the DB, and it makes
+no scope or submission decision. The cluster's `severity` is the most severe of its members; the
+representative (`primary`) is the member with a replayable request, so the PoC curl is always buildable.
+
+## builder.py — `build_scan_report_context`
+
+Mirrors `build_report_context`, but returns `clusters` (via `clusters.load_clusters`) instead of a flat
+`findings` list, and attaches to each cluster a `poc_curl` + `response_excerpt` built from the
+representative finding's saved evidence with `studio.evidence_pair` / `studio.curl_command`. Session
+values are masked (`keep_auth=False`), so a shared report never carries a test account's secrets. AI
+enrichment and the executive summary are the shared `enrich_findings` / `build_executive_summary`
+helpers, so a second report over the same findings pays nothing.
+
+## report/cli.py — `mewtwo report scan`
+
+```bash
+mewtwo report scan                   # md (default), confirmed/reported/accepted findings
+mewtwo report scan --format all      # md + html + pdf
+mewtwo report scan --include all     # include drafts
+mewtwo report scan -o ~/reports/acme
+```
+
+Renders `report.scan.md.j2` / `report.scan.html.j2` (and PDF from the scan HTML). Writes files only;
+submits nothing. A full walkthrough from install to report is in `docs/REPORTING.md`.

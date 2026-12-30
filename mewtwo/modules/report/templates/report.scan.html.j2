@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Security Assessment: {{ target.name }}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.6; color: #1a1a1a; background: #fff; }
+    .container { max-width: 960px; margin: 0 auto; padding: 40px 24px; }
+    h1 { font-size: 28px; font-weight: 700; margin-bottom: 8px; }
+    h2 { font-size: 20px; font-weight: 600; margin: 32px 0 16px; border-bottom: 2px solid #e5e7eb; padding-bottom: 8px; }
+    h3 { font-size: 16px; font-weight: 600; margin: 0; }
+    h4 { font-size: 13px; font-weight: 600; margin: 16px 0 8px; color: #374151; text-transform: uppercase; letter-spacing: .04em; }
+    p { margin-bottom: 12px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 13px; }
+    th { background: #f3f4f6; text-align: left; padding: 8px 12px; font-weight: 600; border: 1px solid #e5e7eb; }
+    td { padding: 8px 12px; border: 1px solid #e5e7eb; vertical-align: top; }
+    tr:nth-child(even) { background: #fafafa; }
+    code { font-family: "JetBrains Mono", "Fira Code", monospace; font-size: 12px; background:#f3f4f6; padding:1px 4px; border-radius:3px; }
+    pre { font-family: "JetBrains Mono", "Fira Code", monospace; font-size: 12px; background: #1e1e2e; color: #cdd6f4; padding: 16px; border-radius: 8px; overflow-x: auto; margin: 12px 0; white-space: pre-wrap; }
+    .meta { color: #6b7280; font-size: 13px; margin-bottom: 24px; }
+    .meta span { margin-right: 24px; }
+    .severity { display: inline-block; padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .severity-critical, .sev-critical { background: #fee2e2; color: #991b1b; }
+    .severity-high, .sev-high     { background: #ffedd5; color: #9a3412; }
+    .severity-medium, .sev-medium   { background: #fef9c3; color: #854d0e; }
+    .severity-low, .sev-low      { background: #dbeafe; color: #1e40af; }
+    .severity-informational, .sev-informational { background: #f3f4f6; color: #374151; }
+    .finding-card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 20px 24px; margin-bottom: 24px; }
+    .finding-card .header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+    .finding-number { font-size: 11px; font-weight: 600; color: #6b7280; background: #f3f4f6; padding: 2px 6px; border-radius: 4px; }
+    ul, ol { padding-left: 20px; margin-bottom: 12px; }
+    li { margin-bottom: 4px; word-break: break-all; }
+    .note { color:#6b7280; font-size:12px; font-style:italic; margin:8px 0; }
+    .footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid #e5e7eb; color: #9ca3af; font-size: 12px; text-align: center; }
+    @media print { .container { padding: 20px; } .finding-card { break-inside: avoid; } }
+  </style>
+</head>
+<body>
+<div class="container">
+
+  <h1>Security Assessment</h1>
+  <h2 style="border:none;margin-top:4px;font-size:22px;">{{ target.name }}</h2>
+  <div class="meta">
+    <span><strong>Platform:</strong> {{ target.platform or "Private" }}</span>
+    <span><strong>Date:</strong> {{ report_date }}</span>
+    <span><strong>Unique bugs:</strong> {{ clusters | length }} (from {{ findings_total }})</span>
+    {% if target.program_url %}<span><strong>Program:</strong> <a href="{{ target.program_url }}">{{ target.program_url }}</a></span>{% endif %}
+  </div>
+
+  <h2>Executive Summary</h2>
+  <div style="background:#f9fafb;border-left:4px solid #2563eb;padding:16px 20px;border-radius:0 8px 8px 0;margin-bottom:24px;">
+    <p>{{ executive_summary }}</p>
+  </div>
+
+  <h2>Summary of Findings</h2>
+  <table>
+    <tr><th>#</th><th>Severity</th><th>Title</th><th>Class</th><th>Seen at</th><th>Confidence</th></tr>
+    {% for c in clusters %}
+    <tr>
+      <td>{{ loop.index }}</td>
+      <td><span class="severity sev-{{ c.severity }}">{{ c.severity }}</span></td>
+      <td>{{ c.title }}</td>
+      <td>{{ c.vuln_class }}</td>
+      <td>{{ c.locations | length }}</td>
+      <td>{{ c.confidence or "—" }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+
+  <h2>Detailed Findings</h2>
+  {% for c in clusters %}
+  <div class="finding-card">
+    <div class="header">
+      <span class="finding-number">#{{ loop.index }}</span>
+      <span class="severity sev-{{ c.severity }}">{{ c.severity }}</span>
+      <h3>{{ c.title }}</h3>
+    </div>
+    <p style="color:#6b7280;font-size:13px;">
+      <strong>Class:</strong> {{ c.vuln_class }}
+      {% if c.cvss and c.cvss.score %} · <strong>CVSS:</strong> {{ c.cvss.score }} <code>{{ c.cvss.vector_string }}</code>{% endif %}
+      {% if c.confidence %} · <strong>Confidence:</strong> {{ c.confidence }}{% endif %}
+    </p>
+
+    <h4>Affected ({{ c.locations | length }})</h4>
+    <ul>
+      {% for loc in c.locations %}<li><code>{{ loc.url }}</code>{% if loc.parameter %} — parameter <code>{{ loc.parameter }}</code>{% endif %}</li>
+      {% endfor %}
+    </ul>
+
+    <h4>Summary</h4>
+    <p>{{ c.description or "No description recorded." }}</p>
+
+    <h4>Impact</h4>
+    <p>{{ c.impact or "No impact statement recorded." }}</p>
+
+    <h4>Steps to Reproduce</h4>
+    <ol>
+      {% if c.reproduction_steps %}{% for step in c.reproduction_steps %}<li>{{ step }}</li>
+      {% endfor %}{% else %}<li>Send the request below and observe the response.</li>{% endif %}
+    </ol>
+    {% if c.poc_curl %}
+    <pre>{{ c.poc_curl }}</pre>
+    {% if c.response_excerpt %}<p class="note">Response (trimmed):</p><pre>{{ c.response_excerpt }}</pre>{% endif %}
+    <p class="note">Session values are shown as placeholders. Use a test account's own cookies/tokens to run it.</p>
+    {% else %}
+    <p class="note">No saved request to replay. Attach the request/response to generate a curl PoC.</p>
+    {% endif %}
+
+    <h4>Remediation</h4>
+    <p>{{ c.remediation or "No remediation recorded." }}</p>
+
+    {% if c.references %}
+    <h4>References</h4>
+    <ul>{% for ref in c.references %}<li>{{ ref }}</li>{% endfor %}</ul>
+    {% endif %}
+  </div>
+  {% endfor %}
+
+  <div class="footer">
+    Generated by Mewtwo on {{ report_date }}. Mewtwo never submits for you — review each finding, then paste it into the program's form.
+  </div>
+</div>
+</body>
+</html>
