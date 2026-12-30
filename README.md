@@ -537,6 +537,15 @@ Every request Mewtwo sends to a target goes through one scope guard (`mewtwo/gua
 - **Program rules:** the dashboard's Program view, or `mewtwo program set --rate 2 --header 'X-Bug-Bounty: <handle>'`
   (see `mewtwo program show`). API tokens for imports are used for one request and never stored or logged.
 - **Dry run:** `mewtwo --dry-run hunt run` sends nothing and logs what it would have sent.
+- **Adaptive pacing:** on top of the program's rate limit, Mewtwo reads each response and backs off on its
+  own when a target pushes back — HTTP 429, a `Retry-After` header, a WAF challenge/block page
+  (Cloudflare, Akamai, Sucuri, DataDome, Imperva, or a telltale block body), or a sudden jump in latency.
+  Backoff is fast (the gap doubles) and recovery is slow (it eases back only after a run of clean
+  responses), so a scan rides just under what the target tolerates instead of getting banned. It **only
+  ever slows down within the rate limit — it can never send faster than the configured rate.** It is on
+  by default; turn it off with `MEWTWO_PACING=0`, and cap how slow it may get with
+  `MEWTWO_MAX_PACE_INTERVAL` (seconds, default 30). Each backoff is noted in `requests.jsonl` (`pace`,
+  `backoff`).
 - **Log:** every request (sent, blocked, dry-run) is in `<workspace>/requests.jsonl`; `mewtwo requests` summarises it.
 
 Only test programs you're authorised to test, within their published scope and rules.
