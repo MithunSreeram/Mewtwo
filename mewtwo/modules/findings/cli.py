@@ -368,6 +368,99 @@ def delete_cmd(finding_id):
     success(f"Finding {rows[0]['id'][:8]} deleted.")
 
 
+@findings_group.command("triage")
+@click.option("--status", type=click.Choice([s.value for s in FindingStatus]),
+              help="Only cluster findings in this status.")
+@click.option("--limit", default=0, show_default=True, help="Show at most N clusters (0 = all).")
+@click.option("--details", is_flag=True, help="List the affected endpoints under each cluster.")
+def triage_cmd(status, limit, details):
+    """Collapse near-duplicate findings into impact-ranked clusters.
+
+    The same bug across templated endpoints (/users/1, /users/2) or paginated URLs is folded into one
+    cluster, and the clusters are ranked by impact so the noise is cut before a report. Read-only — use
+    [bold]mewtwo findings dedup --apply[/bold] to actually mark the duplicates.
+    """
+    from .triage import cluster_findings
+
+    ws, db, target_row, repo = _get_repo()
+    findings = repo.for_target(target_row["id"], status=status)
+    clusters = cluster_findings(findings)
+
+    if not clusters:
+        info("No findings to triage. Run [bold]mewtwo hunt run[/bold] or [bold]mewtwo findings add[/bold].")
+        return
+
+    shown = clusters[:limit] if limit else clusters
+    folded = sum(c.size - 1 for c in clusters)
+
+    t = Table("#", "Impact", "Severity", "Title", "Vuln Class", "Endpoints", "Status")
+    for i, c in enumerate(shown, 1):
+        sev = c.max_severity
+        t.add_row(
+            str(i),
+            f"{c.impact_score:g}",
+            f"[{severity_style(sev)}]{sev}[/]",
+            c.title[:42],
+            c.vuln_class,
+            str(c.size),
+            c.status,
+        )
+    console.print(t)
+    console.print(
+        f"[dim]{len(clusters)} cluster(s) from {len(findings)} finding(s); "
+        f"{folded} near-duplicate(s) fold in.[/dim]"
+    )
+
+    if details:
+        for i, c in enumerate(shown, 1):
+            console.print(f"\n[bold]{i}. {c.title[:60]}[/bold] [dim]({c.vuln_class}, param {c.parameter or '—'})[/dim]")
+            console.print(f"   [dim]keeps[/dim] {c.representative_id[:8]}  [dim]template[/dim] {c.url_template}")
+            for u in c.urls:
+                console.print(f"   • {u}")
+
+
+@findings_group.command("dedup")
+@click.option("--apply", "apply_", is_flag=True,
+              help="Mark the near-duplicate drafts in each cluster as 'duplicate' (keeps the representative). "
+                   "Without it, only previews.")
+def dedup_cmd(apply_):
+    """Fold near-duplicate findings into one per cluster.
+
+    Within each cluster the highest-impact finding is kept as the representative; the other *draft* members
+    are marked 'duplicate' so they drop out of the report. Confirmed, reported or accepted findings are
+    never touched, so a human's decision always wins.
+    """
+    from .triage import plan_dedup
+
+    ws, db, target_row, repo = _get_repo()
+    findings = repo.for_target(target_row["id"])
+    actions = plan_dedup(findings)
+
+    if not actions:
+        info("Nothing to fold: no near-duplicate drafts found.")
+        return
+
+    total = sum(len(a.duplicate_ids) for a in actions)
+    for a in actions:
+        c = a.cluster
+        console.print(
+            f"  [bold]{c.title[:50]}[/bold] [dim]({c.vuln_class})[/dim] "
+            f"keeps {a.keep_id[:8]}, folds {len(a.duplicate_ids)} draft(s)"
+        )
+
+    if not apply_:
+        console.print(
+            f"\n[dim]{total} draft(s) would be marked duplicate across {len(actions)} cluster(s). "
+            f"Re-run with [bold]--apply[/bold] to do it.[/dim]"
+        )
+        return
+
+    for a in actions:
+        for fid in a.duplicate_ids:
+            repo.update_status(fid, "duplicate")
+    success(f"Folded {total} near-duplicate draft(s) into {len(actions)} representative(s).")
+
+
 @findings_group.command("reproduce")
 @click.argument("finding_id")
 @click.option("--times", default=2, show_default=True, help="How many replays (the checklist needs 2 successful).")

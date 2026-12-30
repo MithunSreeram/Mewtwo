@@ -350,7 +350,20 @@ mewtwo findings cvss <id>
 
 # AI enrichment — Claude writes impact, reproduction steps, and remediation
 mewtwo findings enrich <id>
+
+# Triage — fold near-duplicate findings into impact-ranked clusters (read-only)
+mewtwo findings triage
+mewtwo findings triage --details           # list the affected endpoints per cluster
+
+# Dedup — collapse near-duplicate *drafts* (same bug across /users/1, /users/2, …) into one
+mewtwo findings dedup                       # preview
+mewtwo findings dedup --apply               # mark the extras 'duplicate'; the representative is kept
 ```
+
+Triage clusters are deterministic (no AI, no requests): a bug is folded only when another finding shares
+its vuln class, host, id-templated URL and injected parameter, so id-only variants collapse while distinct
+endpoints stay apart. `dedup --apply` only ever touches `draft` findings — a `confirmed`/`reported`/
+`accepted` status a human set is never downgraded.
 
 Severity levels: `critical` · `high` · `medium` · `low` · `informational`
 
