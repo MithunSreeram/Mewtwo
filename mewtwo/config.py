@@ -146,6 +146,25 @@ def effort(task: str) -> str | None:
     return DEFAULT_EFFORT.get(task)
 
 
+def pacing() -> bool:
+    """Whether adaptive WAF/rate-limit pacing is on (default on).
+
+    Pacing only ever *slows* requests when a target pushes back; it can never send faster than the
+    program's rate limit. Set MEWTWO_PACING=0 to turn it off and use the fixed rate limit alone."""
+    return os.environ.get("MEWTWO_PACING", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def max_pace_interval() -> float:
+    """Ceiling, in seconds, on the gap pacing may open between requests when a target keeps pushing
+    back. The gap never drops below the rate limit's own spacing; this only caps how slow it may get
+    so a scan still makes progress. Override with MEWTWO_MAX_PACE_INTERVAL."""
+    try:
+        value = float(os.environ.get("MEWTWO_MAX_PACE_INTERVAL", "30"))
+    except ValueError:
+        return 30.0
+    return value if value > 0 else 30.0
+
+
 def proxy() -> str | None:
     return os.environ.get("MEWTWO_PROXY")
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — WAF and rate-limit-aware pacing
+### Added
+- **Adaptive pacing in the request layer** (`mewtwo/guard.py`): every HTTP request to a target now goes
+  through a `Pacer` that reads the response and widens the gap between requests when a target pushes
+  back — HTTP 429, a `Retry-After` header (honoured as a hard pause, capped at 5 minutes), a WAF
+  challenge/block page (Cloudflare `cf-mitigated`, Akamai `AkamaiGHost`, Sucuri, DataDome, Imperva, or a
+  known block body on a 403/503), or a sudden rise in latency. Backoff is multiplicative and recovery is
+  additive after a run of clean responses (AIMD), so scans ride just under a target's tolerance instead
+  of getting rate-limited or banned. The pacer is shared process-wide via the active `Policy`, so a 429
+  seen on one request path slows every path (recon, surface, hunt, explore, authz).
+- The pacer **only ever slows within the rate limit — it can never send faster than the configured
+  rate**: the program's `1/rate` spacing stays the floor; pacing adds delay on top, never subtracts. The
+  scope guard, non-destructive denylist and request caps remain the only enforcement, unchanged.
+- `MEWTWO_PACING` (default on) turns pacing off; `MEWTWO_MAX_PACE_INTERVAL` (default 30 s) caps how slow
+  it may get. Each backoff is logged to `requests.jsonl` as `pace` and `backoff`.
+- `tests/test_pacing.py` and three lab endpoints (`/throttle`, `/status`, `/waf`) covering classification,
+  backoff/recovery, the rate-cap floor, Retry-After, latency slowdown, and the full path through the guard
+  client against a throttling target.
+
 ## Unreleased — follow-ups to the Rust ports
 ### Added
 - **Release workflow** (`.github/workflows/release.yml`): builds the `mewtwo_fast` wheel (manylinux2014,

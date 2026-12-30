@@ -360,6 +360,169 @@ class RateLimiter:
             return start - now
 
 
+# ---------------------------------------------------------------------------
+# Adaptive pacing: read the target's pushback and slow down within the rate cap
+# ---------------------------------------------------------------------------
+
+# A WAF block/challenge page served with a 403 usually names the vendor in its body. These markers are
+# only consulted for 4xx/5xx responses (a scan backing off on them only ever slows, never speeds up),
+# so a false positive costs a little speed, never scope or safety.
+_WAF_BODY = re.compile(
+    rb"cf-mitigated|cloudflare|attention required|just a moment|/cdn-cgi/challenge|"
+    rb"access denied|request (?:blocked|unsuccessful)|akamai|incap(?:sula)?_|_incapsula_|"
+    rb"sucuri|datadome|captcha-delivery|px-captcha|perimeterx|please enable (?:cookies|javascript)|"
+    rb"unusual traffic|automated traffic|rate limited|too many requests|you have been blocked",
+    re.I,
+)
+
+MIN_BACKOFF_STEP = 0.5     # a backoff adds at least this many seconds, even at a high rate
+MAX_RETRY_AFTER = 300.0    # honour a server's Retry-After up to this long, no further
+SLOW_FACTOR = 4.0          # a request this many times slower than the running baseline is a "slowdown"
+SLOW_MIN_SECONDS = 1.0     # ...but only if it also took at least this long in absolute terms
+LATENCY_ALPHA = 0.3        # EWMA weight for the latency baseline
+RECOVER_AFTER = 5          # clean responses in a row before pacing eases back toward the cap
+
+
+def retry_after_seconds(headers) -> float | None:
+    """Parse a Retry-After header to seconds (a count or an HTTP-date), or None.
+
+    A past or unparseable date yields 0.0 / None; a huge value is left to the caller to clamp."""
+    hl = {k.lower(): v for k, v in (headers.items() if hasattr(headers, "items") else dict(headers).items())}
+    raw = hl.get("retry-after")
+    if not raw:
+        return None
+    raw = raw.strip()
+    if raw.isdigit():
+        return float(raw)
+    try:
+        from email.utils import parsedate_to_datetime
+        when = parsedate_to_datetime(raw)
+        if when is None:
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
+def classify_response(status: int, headers, body: bytes = b"") -> str:
+    """Name what a response says about pacing: ``throttled``, ``challenge`` or ``ok``.
+
+    Conservative on purpose. A bare 403/401 is treated as ``ok`` (it is far more often ordinary
+    authorization than a WAF), so pacing does not crawl to a halt on a target full of forbidden
+    endpoints. Only specific WAF markers, a 429, or a 503 move it off ``ok``. Retry-After is handled
+    separately by the pacer and honoured whatever this returns."""
+    hl = {k.lower(): (v or "") for k, v in (headers.items() if hasattr(headers, "items") else dict(headers).items())}
+    server = hl.get("server", "").lower()
+    if hl.get("cf-mitigated", "").lower() == "challenge":
+        return "challenge"
+    if "x-sucuri-block" in hl:
+        return "challenge"
+    if status == 429:
+        return "throttled"
+    if status == 503:
+        # 503 behind a WAF is usually a challenge/overload page; either way, ease off.
+        return "challenge" if (body and _WAF_BODY.search(body[:4096])) else "throttled"
+    if status == 403:
+        if "akamaighost" in server:
+            return "challenge"
+        if "x-datadome" in hl:                                   # DataDome
+            return "challenge"
+        if "x-iinfo" in hl or hl.get("x-cdn", "").lower() == "incapsula":  # Imperva/Incapsula
+            return "challenge"
+        if body and _WAF_BODY.search(body[:4096]):
+            return "challenge"
+    return "ok"
+
+
+class Pacer:
+    """Adaptive backoff layered on top of the rate limiter's hard floor.
+
+    The rate limiter fixes the fastest Mewtwo will ever go: one request every ``1/rate`` seconds. The
+    pacer only ever *adds* to that spacing — never subtracts — when a target pushes back (HTTP 429, a
+    Retry-After header, a WAF challenge/block page, or a sudden rise in latency), and it eases back
+    toward the floor once the target is healthy again. It cannot send faster than the configured rate:
+    pacing slows within the cap, it never loosens it.
+
+    Backoff is multiplicative (fast to react); recovery is additive and only after a run of clean
+    responses (slow to trust), the classic AIMD shape. A Retry-After header is honoured as a hard
+    pause until the stated time. Thread-safe, and shared process-wide via the active ``Policy`` so a
+    429 seen on one request path slows every path."""
+
+    def __init__(self, rate: float, *, enabled: bool = True, max_interval: float = 30.0,
+                 limiter: "RateLimiter | None" = None):
+        self.limiter = limiter if limiter is not None else RateLimiter(rate)
+        self.base = self.limiter.interval            # the rate cap's spacing; the floor pacing never undercuts
+        self.enabled = enabled
+        self.max_extra = max(0.0, max_interval - self.base)
+        self._extra = 0.0                            # added spacing, always >= 0, so interval >= base
+        self._penalty_until = 0.0                    # monotonic time a Retry-After pause lifts
+        self._next = 0.0
+        self._clean = 0
+        self._latency: float | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def extra(self) -> float:
+        """Current extra spacing (seconds) pacing has added on top of the rate cap. 0 == at the cap."""
+        return self._extra
+
+    def reserve(self) -> float:
+        """Reserve the next send slot and return how long to wait. Spacing is ``base + extra`` (never
+        below ``base``), and no slot starts before any active Retry-After pause has lifted."""
+        with self._lock:
+            now = time.monotonic()
+            start = max(now, self._next, self._penalty_until)
+            self._next = start + self.base + max(0.0, self._extra)
+            return start - now
+
+    def observe(self, status: int, headers, *, latency: float | None = None, body: bytes = b"") -> str:
+        """Feed one response back in and adjust pacing. Returns the signal acted on
+        (``throttled`` / ``challenge`` / ``slow`` / ``ok`` / ``off``)."""
+        if not self.enabled:
+            return "off"
+        signal = classify_response(status, headers, body)
+        retry = retry_after_seconds(headers)
+        with self._lock:
+            now = time.monotonic()
+            if retry is not None:
+                self._penalty_until = max(self._penalty_until, now + min(retry, MAX_RETRY_AFTER))
+            if signal in ("throttled", "challenge") or retry is not None:
+                self._backoff(hard=True)
+                self._clean = 0
+                return signal if signal != "ok" else "throttled"
+            # signal == "ok": watch latency (target requests only) for a quieter "slow down" hint.
+            slow = False
+            if latency is not None:
+                if (self._latency is not None and latency > self._latency * SLOW_FACTOR
+                        and latency >= SLOW_MIN_SECONDS):
+                    slow = True
+                self._latency = latency if self._latency is None \
+                    else (1 - LATENCY_ALPHA) * self._latency + LATENCY_ALPHA * latency
+            if slow:
+                self._backoff(hard=False)
+                self._clean = 0
+                return "slow"
+            self._recover()
+            return "ok"
+
+    def _backoff(self, *, hard: bool) -> None:
+        if self.max_extra <= 0:
+            return
+        step = max(self.base, MIN_BACKOFF_STEP)
+        if hard:
+            self._extra = min(self.max_extra, self._extra * 2 if self._extra > 0 else step)
+        else:
+            self._extra = min(self.max_extra, self._extra + step)
+
+    def _recover(self) -> None:
+        self._clean += 1
+        if self._extra > 0 and self._clean >= RECOVER_AFTER:
+            self._clean = 0
+            self._extra = max(0.0, self._extra - max(self.base, MIN_BACKOFF_STEP))
+
+
 @dataclass
 class Policy:
     scope: Scope
@@ -368,9 +531,18 @@ class Policy:
     dry_run: bool = False
     log_path: Path | None = None
     limiter: RateLimiter = field(init=False)
+    pacer: Pacer = field(init=False)
 
     def __post_init__(self):
+        from . import config
+
         self.limiter = RateLimiter(self.rate)
+        self.pacer = Pacer(
+            self.rate,
+            enabled=config.pacing(),
+            max_interval=config.max_pace_interval(),
+            limiter=self.limiter,
+        )
 
     def log(self, **entry) -> None:
         if not self.log_path:
@@ -481,11 +653,32 @@ class GuardTransport(httpx.AsyncBaseTransport):
             self.pol.log(action="dry-run", method=request.method, url=url, passive=self.passive)
             return httpx.Response(599, request=request, text="", headers={"x-mewtwo-dry-run": "1"})
 
-        wait = self.pol.limiter.reserve()
+        wait = self.pol.pacer.reserve()
         if wait > 0:
             await asyncio.sleep(wait)
+        start = time.monotonic()
         resp = await self._transport(request.url).handle_async_request(request)
-        self.pol.log(action="sent", method=request.method, url=url, status=resp.status_code, passive=self.passive)
+        latency = time.monotonic() - start
+        # Peek the body only on push-back statuses, so a WAF block page (often a 403/503 that names the
+        # vendor in its body) is recognised. aread() caches the content, so the caller still reads it.
+        body = b""
+        if resp.status_code in (403, 429, 503):
+            try:
+                body = await resp.aread()
+            except Exception:
+                body = b""
+        signal = self.pol.pacer.observe(
+            resp.status_code, resp.headers,
+            latency=None if self.passive else latency,
+            body=body,
+        )
+        entry = dict(action="sent", method=request.method, url=url,
+                     status=resp.status_code, passive=self.passive)
+        if signal not in ("ok", "off"):
+            entry["pace"] = signal
+        if self.pol.pacer.extra > 0:
+            entry["backoff"] = round(self.pol.pacer.extra, 2)
+        self.pol.log(**entry)
         return resp
 
     async def aclose(self) -> None:

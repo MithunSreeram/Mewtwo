@@ -18,6 +18,12 @@ Logged-in area (Cookie: session=alice | bob | admin). Alice owns order 1 / profi
   /api/profile?id=  checks ownership (403 for others)           -> denied: no finding
   /admin/users      should be admin-only, but any login works   -> broken access control must be found
   /public/news      same for everyone, even logged out          -> public: no finding
+
+Pacing test endpoints (no vuln; they exercise WAF / rate-limit-aware backoff):
+  /throttle?block=K  429 (Retry-After: 0) for the first K hits, then 200; ?reset=1 clears the counter
+  /status?code=&retry=&cf=&body=  returns exactly the status/headers asked for (stateless)
+  /waf               403 Cloudflare-style challenge page (cf-mitigated: challenge)
+  /slow?ms=N         sleeps N ms, then 200
 """
 from __future__ import annotations
 
@@ -56,6 +62,10 @@ ORDERS = {
     "1": {"order": "1", "owner": "alice", "item": "Keyboard", "address": "1 Alice Street"},
     "2": {"order": "2", "owner": "bob", "item": "Mouse", "address": "2 Bob Road"},
 }
+
+# Counter for /throttle, so a test can make the first K requests get a 429 and the rest a 200.
+_throttle = {"n": 0}
+_throttle_lock = threading.Lock()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -135,6 +145,35 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "<h1>News</h1><p>Mewtwo lab is open.</p>")
         elif u.path == "/app.js":
             self._send(200, 'const API_KEY="AKIAABCDEFGHIJKLMNOP"; fetch("/api/user?id=1")', "application/javascript")
+        elif u.path == "/throttle":
+            if q.get("reset"):
+                with _throttle_lock:
+                    _throttle["n"] = 0
+                return self._send(200, "reset", "text/plain")
+            block = int(q.get("block", "3"))
+            with _throttle_lock:
+                _throttle["n"] += 1
+                cur = _throttle["n"]
+            if cur <= block:
+                return self._send(429, '{"error": "slow down"}', "application/json",
+                                  {"Retry-After": q.get("retry", "0")})
+            self._send(200, '{"ok": true}', "application/json")
+        elif u.path == "/status":
+            headers = {}
+            if q.get("retry") is not None:
+                headers["Retry-After"] = q["retry"]
+            if q.get("cf"):
+                headers["cf-mitigated"] = q["cf"]
+            self._send(int(q.get("code", "200")), q.get("body") or "ok", "text/plain", headers)
+        elif u.path == "/waf":
+            self._send(403,
+                       "<html><head><title>Attention Required! | Cloudflare</title></head>"
+                       "<body>Sorry, you have been blocked.</body></html>",
+                       "text/html", {"cf-mitigated": "challenge", "Server": "cloudflare"})
+        elif u.path == "/slow":
+            import time as _time
+            _time.sleep(int(q.get("ms", "0")) / 1000.0)
+            self._send(200, "slow ok", "text/plain")
         else:
             self._send(404, "not found")
 
