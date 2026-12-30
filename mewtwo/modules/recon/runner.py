@@ -26,8 +26,13 @@ async def run_full_recon(
     passive_only: bool = False,
     use_ai: bool = True,
     domain: str | None = None,
+    auth=None,
 ) -> dict:
-    """Run all recon steps. Returns summary counts dict."""
+    """Run all recon steps. Returns summary counts dict.
+
+    ``auth`` is an optional ``ScopedAuth``: when given, the active (crawl, tech, JS) steps run while
+    logged in, so authenticated-only URLs are discovered. Credentials are host-bound and every
+    request still goes through the scope guard."""
     if steps is None:
         steps = {"subdomains", "ports", "tech", "urls", "js", "wayback"}
 
@@ -77,7 +82,7 @@ async def run_full_recon(
         alive_subs = repo.subdomains_for(target.id)
         alive_hosts = [s["hostname"] for s in alive_subs if s.get("is_alive")]
         all_techs = []
-        async with guard.client(timeout=15) as http:
+        async with guard.client(timeout=15, auth=auth) as http:
             for host in alive_hosts[:20]:
                 for scheme in ("https", "http"):
                     techs = await fingerprint_url(target.id, f"{scheme}://{host}", client=http)
@@ -94,7 +99,7 @@ async def run_full_recon(
     if "urls" in steps:
         urls = []
         for scheme in ("https", "http"):  # fall back to plain http when https isn't served
-            urls = await crawl(target.id, f"{scheme}://{domain}", depth=3, scope_patterns=scope_patterns)
+            urls = await crawl(target.id, f"{scheme}://{domain}", depth=3, scope_patterns=scope_patterns, auth=auth)
             if any(u.status_code for u in urls):
                 break
         for u in urls:
@@ -116,7 +121,7 @@ async def run_full_recon(
         all_secrets = []
         alive_subs = repo.subdomains_for(target.id)
         alive_hosts = [s["hostname"] for s in alive_subs if s.get("is_alive")][:10]
-        async with guard.client(timeout=20) as http:
+        async with guard.client(timeout=20, auth=auth) as http:
             for host in alive_hosts:
                 secrets = []
                 for scheme in ("https", "http"):
