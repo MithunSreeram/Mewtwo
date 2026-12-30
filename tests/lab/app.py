@@ -19,6 +19,14 @@ Logged-in area (Cookie: session=alice | bob | admin). Alice owns order 1 / profi
   /admin/users      should be admin-only, but any login works   -> broken access control must be found
   /public/news      same for everyone, even logged out          -> public: no finding
 
+Login + authenticated area (for the authenticated-scanning module's tests):
+  POST /login       form or JSON {username,password} -> Set-Cookie session=<user> + {"access_token": "tok-<user>"}
+  POST /auth/refresh  Bearer tok-<user>* -> a fresh {"access_token": "tok-<user>-r"}
+  GET  /login       a tiny login form page (links nowhere, so an anonymous crawl stops here)
+  GET  /dashboard   authed only (cookie session= or Bearer tok-): links to /account; else 302 /login
+  GET  /account?tab= authed only; reflects tab -> only reachable once logged in
+These let a logged-in crawl discover /account that an anonymous crawl never sees.
+
 Pacing test endpoints (no vuln; they exercise WAF / rate-limit-aware backoff):
   /throttle?block=K  429 (Retry-After: 0) for the first K hits, then 200; ?reset=1 clears the counter
   /status?code=&retry=&cf=&body=  returns exactly the status/headers asked for (stateless)
@@ -33,6 +41,16 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+
+PASSWORDS = {"alice": "alicepw", "bob": "bobpw", "admin": "adminpw"}
+
+
+def _user_from_token(token: str) -> str | None:
+    """'tok-alice' or 'tok-alice-r' -> 'alice'. Any Bearer token the lab's /login handed out."""
+    if not token.startswith("tok-"):
+        return None
+    name = token[len("tok-"):].split("-")[0]
+    return name if name in USERS else None
 
 INDEX = (
     '<a href="/search?q=hello">search</a> <a href="/safe?q=hi">safe</a> <a href="/go?next=/">go</a> '
@@ -87,12 +105,53 @@ class Handler(BaseHTTPRequestHandler):
                 return v
         return None
 
+    def _session_user(self):
+        """Who is logged in, by cookie OR Bearer token (used by the authenticated-only area)."""
+        user = self._user()
+        if user:
+            return user
+        auth = self.headers.get("Authorization") or ""
+        if auth.lower().startswith("bearer "):
+            return _user_from_token(auth[len("bearer "):].strip())
+        return None
+
+    def do_POST(self):  # noqa: N802
+        u = urlparse(self.path)
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        ctype = (self.headers.get("Content-Type") or "").lower()
+        if "application/json" in ctype:
+            try:
+                body = json.loads(raw or "{}")
+            except ValueError:
+                body = {}
+        else:
+            body = {k: v[0] for k, v in parse_qs(raw).items()}
+
+        if u.path == "/login":
+            user = body.get("username", "")
+            if user in PASSWORDS and body.get("password") == PASSWORDS[user]:
+                return self._send(
+                    200, json.dumps({"access_token": f"tok-{user}"}), "application/json",
+                    headers={"Set-Cookie": f"session={user}; Path=/; HttpOnly"},
+                )
+            return self._send(401, '{"error": "invalid credentials"}', "application/json")
+        if u.path == "/auth/refresh":
+            user = self._session_user()
+            if not user:
+                return self._send(401, '{"error": "login required"}', "application/json")
+            return self._send(200, json.dumps({"access_token": f"tok-{user}-r"}), "application/json")
+        self._send(404, "not found")
+
     def do_GET(self):  # noqa: N802
         u = urlparse(self.path)
         user = self._user()
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/":
-            self._send(200, INDEX)
+            # Logged in, the homepage shows an extra link into the authenticated area, so an
+            # authenticated crawl reaches /dashboard (and /account) that an anonymous one never sees.
+            extra = ' <a href="/dashboard">dashboard</a>' if self._session_user() else ""
+            self._send(200, INDEX + extra)
         elif u.path == "/search":
             self._send(200, f"<p>Results for {q.get('q', '')}</p>")
         elif u.path == "/safe":
@@ -143,6 +202,21 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(list(USERS.values())), "application/json")
         elif u.path == "/public/news":
             self._send(200, "<h1>News</h1><p>Mewtwo lab is open.</p>")
+        elif u.path == "/login":
+            # A tiny login page. It links nowhere, so an anonymous crawl that lands here goes no further.
+            self._send(200, '<form method="post" action="/login">'
+                            '<input name="username"><input name="password" type="password"></form>')
+        elif u.path == "/dashboard":
+            if not self._session_user():
+                return self._send(302, "", headers={"Location": "/login"})
+            # Authenticated landing page: links to pages only a logged-in crawl can reach.
+            self._send(200, '<a href="/account?tab=profile">account</a> '
+                            '<a href="/api/orders?id=1">orders</a>')
+        elif u.path == "/account":
+            if not self._session_user():
+                return self._send(302, "", headers={"Location": "/login"})
+            # Reflects tab (authenticated reflected XSS); only reachable once logged in.
+            self._send(200, f"<p>Account for {self._session_user()}, tab {q.get('tab', 'profile')}</p>")
         elif u.path == "/app.js":
             self._send(200, 'const API_KEY="AKIAABCDEFGHIJKLMNOP"; fetch("/api/user?id=1")', "application/javascript")
         elif u.path == "/throttle":

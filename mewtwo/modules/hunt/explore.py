@@ -109,8 +109,13 @@ async def run_explore(
     max_vectors: int = 20,
     max_tests: int = 4,
     vector_id: str | None = None,
+    auth=None,
 ) -> list[Finding]:
-    """Plan AI tests per vector, validate them, send them through the guard, and save proven findings."""
+    """Plan AI tests per vector, validate them, send them through the guard, and save proven findings.
+
+    ``auth`` is an optional ``ScopedAuth``: when given, the baseline and every test request carry the
+    authenticated session (host-bound, and still scope-checked), so vectors behind the login can be
+    exercised and the session is refreshed if it expires mid-run."""
     db = get_db(db_path)
     surf = SurfaceRepository(db)
     findings_repo = FindingRepository(db)
@@ -161,7 +166,7 @@ async def run_explore(
 
     all_findings: list[Finding] = []
 
-    async with guard.client(timeout=20.0) as http:
+    async with guard.client(timeout=20.0, auth=auth) as http:
         if objectives:
             info(f"Driving explore from the committed plan ({len(objectives)} objective(s)); "
                  "working the ready frontier in priority order.")

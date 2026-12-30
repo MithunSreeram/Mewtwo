@@ -287,6 +287,41 @@ Checks built in:
 
 ---
 
+### Scanning behind a login
+
+Most real bugs live behind authentication. An **auth profile** is the recipe for one test identity;
+scans use it with `--as <name>`. Use only accounts you own, on a target in scope.
+
+```bash
+# A form login: capture the session cookie and (optionally) a token from the JSON response
+mewtwo auth profile add alice \
+  --login-url https://app.example.com/login \
+  --username alice --password-env ALICE_PW \
+  --token-json-path data.access_token
+
+# A static bearer token, or HTTP basic
+mewtwo auth profile add svc --kind token --token-env SVC_TOKEN --host api.example.com
+mewtwo auth profile add b   --kind basic --username alice --password-env ALICE_PW --host app.example.com
+
+# Check the login (honours --dry-run); optionally hand the live session to the authz matrix
+mewtwo auth login alice
+mewtwo auth login alice --save-authz
+
+# Scan while logged in — crawl, map and test behind the login
+mewtwo recon run -d app.example.com --as alice     # authenticated crawl
+mewtwo surface map --as alice                      # map the authenticated surface too
+mewtwo hunt explore --as alice                     # test vectors behind the login
+```
+
+The credentials are **host-bound** — a token for `app.example.com` is never sent to another host,
+even one that is also in scope — and the login, any refresh, and the authenticated traffic all go
+through the same scope guard as every other request. If the session expires mid-scan (a `401` by
+default), Mewtwo refreshes it (a refresh endpoint, or by logging in again) and retries once. Add a
+`--refresh-url` to the profile for token/session refresh; otherwise it re-logs in. Credentials live
+only in the workspace DB (or an env var you name) and are never written to the request log.
+
+---
+
 ### 6. Manage Findings
 
 ```bash

@@ -407,6 +407,7 @@ from .modules.report.cli import report_group
 from .modules.ai.cli import ai_group
 from .modules.app.cli import app_group
 from .modules.authz.cli import authz_group
+from .modules.auth.cli import auth_group
 from .modules.ideas.cli import ideas_group
 from .modules.graph.cli import graph_group
 from .modules.auto.cli import auto_cmd
@@ -420,6 +421,7 @@ cli.add_command(report_group)
 cli.add_command(ai_group)
 cli.add_command(app_group)
 cli.add_command(authz_group)
+cli.add_command(auth_group)
 cli.add_command(ideas_group)
 cli.add_command(graph_group)
 cli.add_command(auto_cmd)
