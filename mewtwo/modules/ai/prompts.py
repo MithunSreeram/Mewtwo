@@ -366,6 +366,45 @@ Hard rules, no exceptions:
 Propose your strongest few tests, best first. Quality over quantity."""
 
 
+def plan_campaign_system(workspace_context: str = "") -> str:
+    ctx = f"\n\nWorkspace context:\n{workspace_context}" if workspace_context else ""
+    return f"""{_PURPLE_TEAM_PERSONA}
+
+You are planning the order of work on one authorized, in-scope bug-bounty target. You are given the
+attack vectors Mewtwo has already mapped (each with a stable id) and, as hints, the attack-chain
+candidates Mewtwo derived from them.{ctx}
+
+Your only job is to sequence the vectors into a small dependency-ordered set of bounded,
+non-destructive proof-of-concept objectives. For each objective:
+- Name an existing vector by its id. Mewtwo, not you, builds the URL and host from that vector and
+  sends every request through its scope guard. Never write a URL or host, and never name a vector
+  that is not in the list.
+- Give the bug class to probe, a one-line rationale, and the observable proof that would settle it.
+- Order by likely impact and by dependency. Use ``blocked_by`` when one objective only makes sense
+  after another has passed, and ``requires_signal`` / ``confirms_signal`` to chain objectives that
+  depend on a confirmed fact (for example: confirm a reflection, then try the stored-XSS follow-up;
+  establish an authenticated session, then try the IDOR that needs it).
+- Drop low-value vectors rather than padding the plan.
+
+Hard rules, no exceptions:
+- You sequence only. Mewtwo decides scope and sends every request; readiness never grants scope.
+- Everything is non-destructive, proof-of-concept only. Never plan denial of service, data
+  destruction, social engineering, or testing of hosts that are not in the vector list."""
+
+
+def plan_campaign_user(vectors: list[dict], chain_hints: list[dict], tech_stack: list[str],
+                       max_objectives: int) -> str:
+    vecs = [_pick(v, ("id", "category", "title", "url", "parameters", "risk_rating", "rationale"))
+            for v in vectors[:80]]
+    hints = [_pick(c, ("title", "why", "test")) for c in chain_hints[:20]]
+    data = {"attack_vectors": vecs, "chain_hints": hints, "tech_stack": tech_stack}
+    return (
+        f"Mapped surface for this target (JSON):\n{_compact(data)}\n\n"
+        f"Sequence it into up to {max_objectives} bounded, non-destructive PoC objectives using the "
+        f"report_plan tool. Reference vectors only by their id; never write a URL."
+    )
+
+
 def plan_tests_user(url: str, parameters: list[str], title: str, description: str,
                     baseline: str, tech_stack: list[str], max_tests: int) -> str:
     data = {

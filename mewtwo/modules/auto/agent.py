@@ -105,6 +105,7 @@ def plan(db, target: dict, level: Level) -> list[Action]:
     n_vectors = _count(db, "attack_vectors", tid)
     n_authz_sess = _count(db, "authz_sessions", tid)
     n_authz_res = _count(db, "authz_results", tid)
+    n_plan = _count(db, "objectives", tid)
     actions: list[Action] = []
 
     def recon():
@@ -134,6 +135,13 @@ def plan(db, target: dict, level: Level) -> list[Action]:
         # unsafe_methods stays False: the agent never replays POST/PUT/DELETE on its own.
         return asyncio.run(run_matrix(get_db(dbp), tid, None, False, 500))
 
+    def plan_campaign():
+        from ..ai.client import AIClient
+        from ..plan.planner import run_plan
+
+        objs = run_plan(tid, dbp, AIClient())
+        return {"objectives": len(objs)}
+
     def hunt():
         from ..hunt.runner import run_hunt
 
@@ -150,6 +158,13 @@ def plan(db, target: dict, level: Level) -> list[Action]:
     if n_traffic and n_authz_sess and n_authz_res == 0:
         actions.append(Action("authz", "Replay traffic as every test identity",
                               f"{n_authz_sess} identity set(s), access-control bugs pay best", Level.SAFE, True, authz))
+    # Read-only planning layer (Decepticon's Plan mode): order the vectors before hunting them. It
+    # sends no traffic (writes=False), so it is the analogue of Plan mode; it needs the AI, so it is
+    # only offered when a key is set. Level.SAFE: a plain observe run stays AI-free and silent.
+    if config.anthropic_api_key() and n_vectors and n_plan == 0:
+        actions.append(Action("plan", "Sequence vectors into an ordered PoC plan",
+                              "a plan orders hunt explore by impact and dependency",
+                              Level.SAFE, False, plan_campaign))
     if n_vectors:
         actions.append(Action("hunt", "Run context-aware checks on unchecked vectors",
                               f"{n_vectors} vector(s) mapped", Level.ACTIVE, True, hunt))

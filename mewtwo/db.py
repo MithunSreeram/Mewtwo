@@ -147,6 +147,25 @@ def _ensure_schema(db: sqlite_utils.Database) -> None:
             "finding_ids_json": str,
         }, pk="id")
 
+    # v1.5 — plan layer: the objective graph (OPPLAN-lite) between surface map and hunt explore
+    if "objectives" not in db.table_names():
+        db["objectives"].create({
+            "id": str,
+            "target_id": str,
+            "vector_id": str,       # an existing attack_vectors.id; the plan never holds a URL
+            "bug_class": str,
+            "title": str,
+            "rationale": str,
+            "priority": int,
+            "blocked_by_json": str,
+            "requires_signal_json": str,
+            "confirms_signal_json": str,
+            "acceptance": str,
+            "status": str,          # pending / in-progress / passed / blocked / out-of-scope
+            "outcome": str,         # finding / no-finding / blocked
+            "signals_json": str,
+        }, pk="id")
+
     # findings
     if "findings" not in db.table_names():
         db["findings"].create({
@@ -283,7 +302,7 @@ def _ensure_schema(db: sqlite_utils.Database) -> None:
     # Hot path: almost every read filters by target_id. Index the tables that lack one so large
     # workspaces (thousands of urls / traffic / findings) don't full-scan on every graph build or status.
     for tbl in ("ports", "technologies", "js_secrets", "attack_vectors", "findings",
-                "authz_results", "scope", "snapshots", "ideas"):
+                "authz_results", "scope", "snapshots", "ideas", "objectives"):
         if tbl in db.table_names() and "target_id" in db[tbl].columns_dict:
             db[tbl].create_index(["target_id"], if_not_exists=True)
     if "repro_runs" in db.table_names():

@@ -216,6 +216,62 @@ IDEAS_TOOL = {
 }
 
 
+CAMPAIGN_PLAN_TOOL = {
+    "name": "report_plan",
+    "description": (
+        "Sequence the mapped attack vectors into an ordered set of bounded, non-destructive "
+        "proof-of-concept objectives for an authorized, in-scope bug-bounty target. You decide "
+        "order and dependency only: each objective names an existing AttackVector id, and Mewtwo "
+        "builds the URL from that vector and sends every request through its scope guard. Never "
+        "supply a URL or host, never propose anything destructive, and never name a host that is "
+        "not already a mapped vector."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "objectives": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string", "description": "A short stable id for this objective, e.g. 'o1'."},
+                        "vector_id": {
+                            "type": "string",
+                            "description": "An existing AttackVector id. Mewtwo builds the URL from that vector; never supply a URL.",
+                        },
+                        "bug_class": {"type": "string", "description": "The bug class to probe, e.g. 'IDOR', 'SSTI', 'XSS'."},
+                        "title": {"type": "string"},
+                        "rationale": {"type": "string", "description": "Why this is worth testing and why now."},
+                        "priority": {"type": "integer", "description": "1 = test first. Lower runs earlier."},
+                        "blocked_by": {
+                            "type": "array", "items": {"type": "string"},
+                            "description": "Ids of objectives that must pass before this one is worth trying.",
+                        },
+                        "requires_signal": {
+                            "type": "array", "items": {"type": "string"},
+                            "description": (
+                                "Named signals a prior objective must confirm first, e.g. "
+                                "'reflection_confirmed', 'authenticated_session'."
+                            ),
+                        },
+                        "confirms_signal": {
+                            "type": "array", "items": {"type": "string"},
+                            "description": (
+                                "Named signals this objective confirms when it finds something, so "
+                                "dependents that require them become ready."
+                            ),
+                        },
+                        "acceptance": {"type": "string", "description": "The observable proof that settles it."},
+                    },
+                    "required": ["id", "vector_id", "bug_class", "title", "priority"],
+                },
+            }
+        },
+        "required": ["objectives"],
+    },
+}
+
+
 PLAN_TESTS_TOOL = {
     "name": "plan_tests",
     "description": (
