@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased — findings dedup and triage
+### Added
+- **`mewtwo findings triage` and `mewtwo findings dedup`** (`mewtwo/modules/findings/triage.py`): a layer
+  above the exact-signature dedup in `FindingRepository.upsert`. It folds *near*-duplicate findings — the
+  same bug across templated or sibling endpoints (`/users/1/profile`, `/users/2/profile`), paginated URLs
+  or query-value variants — into one cluster, and ranks the clusters by impact so the noise is cut before
+  anything reaches a report.
+  - Clustering is deterministic (no AI, no requests): two findings cluster only when they share a vuln
+    class, a host, an id-templated URL and the injected parameter. URL templating folds all-digit, UUID,
+    long-hex and long mixed-token path segments and drops query *values* (keeping the sorted set of keys),
+    while plain words, slugs and distinct hosts stay apart — so id-only variants collapse but genuinely
+    distinct endpoints don't.
+  - Impact ranking blends the representative's severity, the most-advanced status in the cluster, and a
+    small capped breadth bonus for the number of distinct affected endpoints (never enough to jump a
+    severity tier).
+  - `findings triage` is read-only (add `--details` to list endpoints per cluster). `findings dedup`
+    previews by default; `--apply` marks the near-duplicate **drafts** as `duplicate` and keeps the
+    highest-impact representative. A `confirmed`/`reported`/`accepted` status a human set is never touched,
+    mirroring the rule that a hunt re-run must not downgrade an advanced status.
+
 ## Unreleased — follow-ups to the Rust ports
 ### Added
 - **Release workflow** (`.github/workflows/release.yml`): builds the `mewtwo_fast` wheel (manylinux2014,
