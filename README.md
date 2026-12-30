@@ -24,6 +24,7 @@ paid bugs, and around not getting banned from programs while doing it.
 |---|---|
 | **Autonomous mode** | `mewtwo auto` plans and drives the phases itself — recon → surface → authz → hunt → ranked chains — inside the scope guard, with three safety levels (`observe`/`safe`/`active`), a request/time budget, and a checkpoint before anything that sends traffic. It never submits. |
 | **Authorization matrix** | Import your own HAR / Burp traffic, add test accounts, `mewtwo authz run` replays every request as each identity and flags identical responses. Access-control bugs are where the money is. |
+| **Cross-account id-swap** | `mewtwo authz idswap` logs in as two test accounts and has each try to read the *other's* objects — if account A gets account B's record, that's broken object-level authorization (BOLA/IDOR). Read-only (safe GETs only), scope-guarded, and it drives an authorization objective in the plan. |
 | **Attack graph** | Hosts, endpoints, params, identities, leaked-key *types*, findings and ideas in one graph. `mewtwo graph chains` ranks chains like *XSS → act as the victim*, *SSRF → internal ports*, *same IDOR pattern elsewhere*. Export to Neo4j or Graphviz. |
 | **Scope guard** | Every request goes through one guard: out-of-scope always wins, program rate limits and headers applied, every request logged, `--dry-run` everywhere. |
 | **Recon that diffs** | `mewtwo recon diff` shows what is new since your last run: new hosts, endpoints and params are where fresh bugs live. |
@@ -319,6 +320,34 @@ through the same scope guard as every other request. If the session expires mid-
 default), Mewtwo refreshes it (a refresh endpoint, or by logging in again) and retries once. Add a
 `--refresh-url` to the profile for token/session refresh; otherwise it re-logs in. Credentials live
 only in the workspace DB (or an env var you name) and are never written to the request log.
+
+### Cross-account id-swap (BOLA / IDOR)
+
+The authorization *matrix* replays traffic you captured; the **id-swap probe** is active and
+symmetric. Tell it which objects two (or more) test accounts each own, and it logs in as each account
+and has every account try to read the *others'* objects — the classic "swap the id in the request"
+test for broken object-level authorization.
+
+```bash
+# Register each account's own objects (the URL that returns them, object id and all)
+mewtwo authz object add "https://app.example.com/api/orders?id=1" --owner alice --label "alice's order"
+mewtwo authz object add "https://app.example.com/api/orders?id=2" --owner bob   --label "bob's order"
+# ...or turn id-bearing captured traffic into objects, owned by the session that fetched them
+mewtwo authz object discover
+
+# Run the probe: each account tries to read the others' objects (needs the auth profiles above)
+mewtwo authz idswap
+
+# Or drive it from the plan: an authorization objective is worked by the id-swap probe
+mewtwo hunt explore --as alice --swap-with bob
+```
+
+A reply that returns the owner's object (same status and data) is reported as a draft IDOR/BOLA
+finding; a `401`/`403`/redirect/`404` is a proper denial, and an endpoint an anonymous request can
+read is just public — neither is reported. The probe is **read-only**: it only ever sends safe
+`GET`/`HEAD`/`OPTIONS` requests (an object registered with any other method is dropped), so another
+account's data is *compared*, never changed. Every request goes through the scope guard, credentials
+stay host-bound, and `--dry-run` sends nothing.
 
 ---
 

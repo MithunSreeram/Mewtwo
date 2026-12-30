@@ -263,6 +263,36 @@ def _ensure_schema(db: sqlite_utils.Database) -> None:
             "run_at": str,
         }, pk="id")
 
+    # v1.6 — the id-swap probe: objects a test account owns, and the cross-account check results.
+    if "authz_objects" not in db.table_names():
+        db["authz_objects"].create({
+            "id": str,
+            "target_id": str,
+            "owner": str,           # the test account that owns this object
+            "url": str,             # the full URL that returns it (object id included)
+            "label": str,
+            "method": str,          # only safe methods are ever sent
+            "discovered": int,      # 1 = found from captured traffic, 0 = registered by hand
+        }, pk="id")
+        db["authz_objects"].create_index(["target_id", "owner"], if_not_exists=True)
+
+    if "authz_crossref" not in db.table_names():
+        db["authz_crossref"].create({
+            "id": str,
+            "target_id": str,
+            "object_id": str,
+            "template": str,        # /api/orders
+            "owner": str,           # the account that owns the object
+            "as_account": str,      # the account the request was sent as ("anonymous" for no auth)
+            "url": str,
+            "status": int,
+            "resp_len": int,
+            "verdict": str,         # leak / denied / different / public / owner-error / error
+            "detail": str,
+            "run_at": str,
+        }, pk="id")
+        db["authz_crossref"].create_index(["target_id"], if_not_exists=True)
+
     # v0.6 — recon snapshots (for `recon diff`) and the ideas board
     if "snapshots" not in db.table_names():
         db["snapshots"].create({
