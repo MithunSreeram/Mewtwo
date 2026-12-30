@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — scan report generator
+### Added
+- **`mewtwo report scan`** — one shareable write-up for the whole engagement. Confirmed findings are
+  grouped into unique bugs (the same issue across several endpoints becomes one section that lists every
+  affected location), ordered by triage priority, each with reproduction steps and a ready-to-run `curl`
+  PoC built from the saved request. Session cookies/tokens in the curl are shown as placeholders, so the
+  report is safe to share as-is. Renders Markdown, HTML and PDF; writes files only and submits nothing.
+- **Clustering (`mewtwo/modules/report/clusters.py`).** The scan report groups findings into unique bugs
+  through the findings dedup/triage module (`findings.triage.cluster_findings`): near-duplicate findings
+  across id-templated sibling endpoints fold into one section, impact-ranked. Within each cluster the
+  report picks the member with a replayable request so its curl PoC works. If the triage module is
+  unavailable it falls back to one cluster per finding, so a report is always produced.
+- Run guide `docs/REPORTING.md` (install → scan → confirm → report) and a one-line `pipx` install.
+
+### Changed
+- `report.builder` factors AI write-up enrichment and the executive summary into shared helpers
+  (`enrich_findings`, `build_executive_summary`); `report generate` and `report scan` reuse both, so a
+  second report over the same findings still pays nothing. No change to `report generate`'s output.
+
 ## Unreleased — WAF and rate-limit-aware pacing
 ### Added
 - **Adaptive pacing in the request layer** (`mewtwo/guard.py`): every HTTP request to a target now goes
@@ -18,6 +37,7 @@
 - `tests/test_pacing.py` and three lab endpoints (`/throttle`, `/status`, `/waf`) covering classification,
   backoff/recovery, the rate-cap floor, Retry-After, latency slowdown, and the full path through the guard
   client against a throttling target.
+
 ## Unreleased — findings dedup and triage
 ### Added
 - **`mewtwo findings triage` and `mewtwo findings dedup`** (`mewtwo/modules/findings/triage.py`): a layer

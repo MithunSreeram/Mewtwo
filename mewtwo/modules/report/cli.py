@@ -90,6 +90,70 @@ def generate_cmd(fmt, output, include_status, no_ai):
             warn(str(e))
 
 
+@report_group.command("scan")
+@click.option("--format", "fmt", type=click.Choice(["md", "html", "pdf", "all"]), default="md",
+              show_default=True)
+@click.option("--output", "-o", help="Output path (without extension)")
+@click.option("--include", "include_status",
+              type=click.Choice(["confirmed", "all"]), default="confirmed", show_default=True)
+@click.option("--no-ai", is_flag=True, help="Skip AI write-ups; use whatever is already saved.")
+def scan_cmd(fmt, output, include_status, no_ai):
+    """One shareable write-up for the whole scan.
+
+    Confirmed findings are grouped into unique bugs by the findings triage module (the same issue
+    across id-templated sibling endpoints becomes one section), ordered by impact, each with repro
+    steps and a ready-to-run curl. Writes files only — Mewtwo never submits for you.
+    """
+    from .builder import build_scan_report_context
+    from .renderer import render_scan_html, render_scan_markdown
+
+    ws, db, target_row = _get_workspace_and_db()
+    statuses = (["draft", "confirmed", "reported", "accepted"] if include_status == "all"
+                else ["confirmed", "reported", "accepted"])
+
+    info("Building scan report...")
+    try:
+        ctx = build_scan_report_context(
+            db_path=config.db_path(ws),
+            include_statuses=statuses,
+            use_ai=not no_ai,
+        )
+    except RuntimeError as e:
+        error(str(e))
+        raise SystemExit(1)
+
+    if not ctx["clusters"]:
+        info("No confirmed findings to report. Confirm findings first "
+             "(mewtwo findings status <id> confirmed), or pass --include all.")
+        return
+
+    reports_dir = config.reports_dir(ws)
+    slug = target_row["slug"]
+    today = date.today().isoformat()
+    base_name = output or str(reports_dir / f"{slug}_scan_{today}")
+
+    if fmt in ("md", "all"):
+        md_path = Path(f"{base_name}.md")
+        md_path.write_text(render_scan_markdown(ctx))
+        success(f"Markdown report: {md_path}")
+
+    if fmt in ("html", "all"):
+        html_path = Path(f"{base_name}.html")
+        html_path.write_text(render_scan_html(ctx))
+        success(f"HTML report: {html_path}")
+
+    if fmt in ("pdf", "all"):
+        try:
+            from .renderer import render_pdf
+            render_pdf(ctx, Path(f"{base_name}.pdf"), html=render_scan_html(ctx))
+            success(f"PDF report: {base_name}.pdf")
+        except ImportError as e:
+            from ...utils.console import warn
+            warn(str(e))
+
+    info(f"{len(ctx['clusters'])} unique bug(s) from {ctx['findings_total']} finding(s).")
+
+
 @report_group.command("pdf")
 @click.option("--output", "-o", help="Output PDF path")
 @click.option("--include", "include_status",

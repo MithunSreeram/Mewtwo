@@ -40,7 +40,18 @@ def render_html(context: dict) -> str:
     return env.get_template(name).render(**context)
 
 
-def render_pdf(context: dict, output_path: Path) -> Path:
+def render_scan_markdown(context: dict) -> str:
+    """The consolidated scan write-up (clusters of confirmed findings with curl PoCs)."""
+    env, name = _resolve_template("report.scan.md.j2")
+    return env.get_template(name).render(**context)
+
+
+def render_scan_html(context: dict) -> str:
+    env, name = _resolve_template("report.scan.html.j2")
+    return env.get_template(name).render(**context)
+
+
+def render_pdf(context: dict, output_path: Path, html: str | None = None) -> Path:
     """
     Render the HTML report and convert to PDF via weasyprint.
 
@@ -58,7 +69,7 @@ def render_pdf(context: dict, output_path: Path) -> Path:
             "System deps (Debian/Ubuntu): apt install libpango-1.0-0 libpangoft2-1.0-0"
         )
 
-    html_content = render_html(context)
+    html_content = html if html is not None else render_html(context)
 
     # Extra print-friendly CSS
     print_css = CSS(string="""

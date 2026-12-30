@@ -72,6 +72,24 @@ mewtwo auto --help   # autonomous mode (runs rule-based even without an AI key)
 
 ## Installation
 
+### One line
+
+```bash
+pipx install "git+https://github.com/MithunSreeram/Mewtwo.git"
+```
+
+That puts the `mewtwo` command on your PATH in its own isolated environment (install pipx first with
+`python3 -m pip install --user pipx && python3 -m pipx ensurepath`). For the web dashboard and the TUI too:
+
+```bash
+pipx install "mewtwo[web,tui] @ git+https://github.com/MithunSreeram/Mewtwo.git"
+```
+
+No pipx? `pip install --user "git+https://github.com/MithunSreeram/Mewtwo.git"` works the same way. The Rust
+speedups and PDF export are optional and covered below; the CLI, scan and reports work without them.
+
+### From a clone (for development)
+
 ```bash
 git clone https://github.com/MithunSreeram/Mewtwo.git
 cd Mewtwo
@@ -401,6 +419,24 @@ Status flow: `draft` → `confirmed` → `reported` → `accepted` / `duplicate`
 ---
 
 ### 7. Generate Report
+
+**One shareable write-up for the whole scan** — the usual last step. Confirmed findings are grouped
+into unique bugs (the same issue across several endpoints becomes one section), ordered by triage
+priority, each with reproduction steps and a ready-to-run `curl` PoC:
+
+```bash
+mewtwo report scan                       # Markdown (default), confirmed findings
+mewtwo report scan --format html         # or html / pdf / all
+mewtwo report scan --include all         # include drafts too, mid-engagement
+mewtwo report scan -o ~/reports/acme     # writes acme.md
+```
+
+Session cookies/tokens in the curl become placeholders, so the report is safe to share as-is. Grouping and
+ordering come from the findings dedup/triage module (`mewtwo findings triage`), so the same bug across
+id-templated sibling endpoints folds into one section. See the full run guide in
+[`docs/REPORTING.md`](docs/REPORTING.md).
+
+Prefer a flat per-row report instead?
 
 ```bash
 # Markdown report (default)

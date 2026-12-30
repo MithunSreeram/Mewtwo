@@ -197,3 +197,39 @@ Check the template: if it has `<link rel="stylesheet" href="style.css">` and
 `style.css` is not embedded or served from a local server, the browser loads
 nothing. The fix is either to embed styles inline in the template or open the
 report through a local server (`python -m http.server 8000` in the reports dir).
+
+---
+
+## clusters.py — grouping the scan report
+
+`mewtwo report scan` produces one shareable write-up for the whole engagement, where each section is a
+**unique bug** rather than one finding row. `clusters.py` delegates the grouping to the findings
+dedup/triage module (`findings.triage.cluster_findings`) — the same layer behind `mewtwo findings triage`
+— which folds near-duplicate findings (the same bug across id-templated sibling endpoints) into one
+impact-ranked cluster. `clusters.py` only adapts those clusters into the report's view: the cluster's
+`severity` is the most severe of its members, its `locations` list every affected URL, and the
+representative (`primary`) is re-picked as the member with a replayable request so the PoC curl is always
+buildable (the triage module's own representative optimises for status/severity, not evidence). The module
+is read-only — no DB writes, no scope or submission decision — and falls back to one cluster per finding
+if the triage module is ever unavailable.
+
+## builder.py — `build_scan_report_context`
+
+Mirrors `build_report_context`, but returns `clusters` (via `clusters.load_clusters`) instead of a flat
+`findings` list, and attaches to each cluster a `poc_curl` + `response_excerpt` built from the
+representative finding's saved evidence with `studio.evidence_pair` / `studio.curl_command`. Session
+values are masked (`keep_auth=False`), so a shared report never carries a test account's secrets. AI
+enrichment and the executive summary are the shared `enrich_findings` / `build_executive_summary`
+helpers, so a second report over the same findings pays nothing.
+
+## report/cli.py — `mewtwo report scan`
+
+```bash
+mewtwo report scan                   # md (default), confirmed/reported/accepted findings
+mewtwo report scan --format all      # md + html + pdf
+mewtwo report scan --include all     # include drafts
+mewtwo report scan -o ~/reports/acme
+```
+
+Renders `report.scan.md.j2` / `report.scan.html.j2` (and PDF from the scan HTML). Writes files only;
+submits nothing. A full walkthrough from install to report is in `docs/REPORTING.md`.
