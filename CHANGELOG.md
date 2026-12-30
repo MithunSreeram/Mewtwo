@@ -19,6 +19,25 @@
   (`enrich_findings`, `build_executive_summary`); `report generate` and `report scan` reuse both, so a
   second report over the same findings still pays nothing. No change to `report generate`'s output.
 
+## Unreleased — WAF and rate-limit-aware pacing
+### Added
+- **Adaptive pacing in the request layer** (`mewtwo/guard.py`): every HTTP request to a target now goes
+  through a `Pacer` that reads the response and widens the gap between requests when a target pushes
+  back — HTTP 429, a `Retry-After` header (honoured as a hard pause, capped at 5 minutes), a WAF
+  challenge/block page (Cloudflare `cf-mitigated`, Akamai `AkamaiGHost`, Sucuri, DataDome, Imperva, or a
+  known block body on a 403/503), or a sudden rise in latency. Backoff is multiplicative and recovery is
+  additive after a run of clean responses (AIMD), so scans ride just under a target's tolerance instead
+  of getting rate-limited or banned. The pacer is shared process-wide via the active `Policy`, so a 429
+  seen on one request path slows every path (recon, surface, hunt, explore, authz).
+- The pacer **only ever slows within the rate limit — it can never send faster than the configured
+  rate**: the program's `1/rate` spacing stays the floor; pacing adds delay on top, never subtracts. The
+  scope guard, non-destructive denylist and request caps remain the only enforcement, unchanged.
+- `MEWTWO_PACING` (default on) turns pacing off; `MEWTWO_MAX_PACE_INTERVAL` (default 30 s) caps how slow
+  it may get. Each backoff is logged to `requests.jsonl` as `pace` and `backoff`.
+- `tests/test_pacing.py` and three lab endpoints (`/throttle`, `/status`, `/waf`) covering classification,
+  backoff/recovery, the rate-cap floor, Retry-After, latency slowdown, and the full path through the guard
+  client against a throttling target.
+
 ## Unreleased — findings dedup and triage
 ### Added
 - **`mewtwo findings triage` and `mewtwo findings dedup`** (`mewtwo/modules/findings/triage.py`): a layer
@@ -41,6 +60,20 @@
 
 ## Unreleased — follow-ups to the Rust ports
 ### Added
+- **Cross-account id-swap probe (`mewtwo authz idswap`)** — active broken-object-level-authorization
+  (BOLA / IDOR). Where the authorization *matrix* replays captured traffic, this probe is active and
+  symmetric: register the objects two (or more) test accounts each own (`mewtwo authz object add
+  --owner <acct> <url>`, or `authz object discover` from captured traffic), and each account tries to
+  read the others' objects. A reply that returns the owner's object (same status and data) is a draft
+  IDOR/BOLA finding; a 401/403/redirect/404 is a proper denial, and an endpoint an anonymous request
+  can read is public — neither is reported. It builds on authenticated scanning: each account logs in
+  through its auth profile (or a static authz identity), and its host-bound session is used to fetch.
+  **Read-only by design** — only safe methods (GET/HEAD/OPTIONS) are ever sent, an object reference
+  with any other method is dropped, and another account's data is compared, never changed. Every
+  request goes through the scope guard, and `--dry-run` sends nothing. It ties into the plan:
+  `mewtwo hunt explore --as <a> --swap-with <b>` works an *authorization* objective on the ready
+  frontier with the id-swap probe (recording the objective's finding/no-finding so dependents
+  unblock) instead of the AI-payload explorer, and runs a flat pass when there is no plan.
 - **Authenticated scanning (`mewtwo auth`)**: log in once and scan behind the login. An *auth
   profile* is the recipe for a test identity — a form login (captures the Set-Cookie and/or a token
   from the JSON response), a static bearer token, or HTTP basic — with optional token/session

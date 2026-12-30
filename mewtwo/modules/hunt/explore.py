@@ -20,6 +20,7 @@ import asyncio
 
 import re
 import time
+from typing import TYPE_CHECKING
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
@@ -64,6 +65,18 @@ _DESTRUCTIVE = [
 MAX_PAYLOAD_LEN = 2000
 MAX_DELAY_SECONDS = 5.0
 _BENIGN = "mewtwoPROBE"
+
+# An objective is worked by the cross-account id-swap probe (not AI payloads) when its vector is an
+# authorization surface or its bug class names broken access control / BOLA / IDOR.
+_ACCESS_CONTROL = re.compile(r"idor|bola|broken[\s_-]*access|object[\s_-]*level|authoriz|authz", re.I)
+
+if TYPE_CHECKING:  # pragma: no cover
+    import httpx
+
+
+def _is_access_control(vector: AttackVector, bug_class: str) -> bool:
+    return (vector.category == VectorCategory.AUTHORIZATION
+            or bool(_ACCESS_CONTROL.search(bug_class or "")))
 
 
 def _is_destructive(payload: str) -> bool:
@@ -110,12 +123,18 @@ async def run_explore(
     max_tests: int = 4,
     vector_id: str | None = None,
     auth=None,
+    swap_accounts: list[str] | None = None,
 ) -> list[Finding]:
     """Plan AI tests per vector, validate them, send them through the guard, and save proven findings.
 
     ``auth`` is an optional ``ScopedAuth``: when given, the baseline and every test request carry the
     authenticated session (host-bound, and still scope-checked), so vectors behind the login can be
-    exercised and the session is refreshed if it expires mid-run."""
+    exercised and the session is refreshed if it expires mid-run.
+
+    ``swap_accounts`` (two or more auth-profile / authz-identity names) turns on the cross-account
+    id-swap probe: an authorization objective in the plan is worked by that probe (each account tries
+    to read the others' registered objects, read-only) instead of the AI payload explorer, and a flat
+    pass runs when there is no plan. The probe still goes through the guard and only sends safe GETs."""
     db = get_db(db_path)
     surf = SurfaceRepository(db)
     findings_repo = FindingRepository(db)
@@ -164,6 +183,16 @@ async def run_explore(
     # request still goes through _explore_one_vector → the guard, the denylist and the caps.
     objectives = [] if (vector_id or dry) else PlanRepository(db).for_target(target_id)
 
+    # The id-swap probe needs its own per-account sessions (one credential each), so log the swap
+    # accounts in once here and reuse them. Dry-run and a --vector-id filter keep it off.
+    swap_auths: dict[str, httpx.Auth] = {}
+    if swap_accounts and not dry and not vector_id:
+        from ..authz import idswap
+        swap_auths = await idswap.acquire_accounts(db, target_id, list(swap_accounts))
+        if len(swap_auths) < 2:
+            warn("id-swap: fewer than two accounts could be authenticated; BOLA checks are off.")
+            swap_auths = {}
+
     all_findings: list[Finding] = []
 
     async with guard.client(timeout=20.0, auth=auth) as http:
@@ -172,7 +201,7 @@ async def run_explore(
                  "working the ready frontier in priority order.")
             all_findings = await _explore_from_plan(
                 target_id, db_path, http, ai, findings_repo, evidence_dir, by_id,
-                tech_stack, max_vectors, max_tests,
+                tech_stack, max_vectors, max_tests, swap_auths,
             )
         else:
             for vector in vectors:
@@ -186,7 +215,17 @@ async def run_explore(
                 )
                 all_findings.extend(fs)
 
-    success(f"Explore complete: {len(all_findings)} finding(s) from AI-generated tests")
+    # No plan to hang the BOLA objective on: run a flat id-swap pass over the registered objects.
+    if swap_auths and not objectives:
+        from ..authz import idswap
+        counts, fs = await idswap.cross_check_objects(
+            db, target_id, swap_auths, findings_repo=findings_repo)
+        if counts["objects"]:
+            info(f"id-swap: checked {counts['objects']} object(s), {counts['findings']} BOLA finding(s).")
+        all_findings.extend(fs)
+
+    success(f"Explore complete: {len(all_findings)} finding(s) from AI-generated tests"
+            + (" + id-swap probe" if swap_auths else ""))
     return all_findings
 
 
@@ -227,13 +266,16 @@ async def _explore_one_vector(vector, http, ai, target_id, db_path, findings_rep
 
 
 async def _explore_from_plan(target_id, db_path, http, ai, findings_repo, evidence_dir,
-                             by_id, tech_stack, max_vectors, max_tests) -> list[Finding]:
+                             by_id, tech_stack, max_vectors, max_tests,
+                             swap_auths: dict | None = None) -> list[Finding]:
     """Work the plan's ready frontier, one objective at a time, re-reading the frontier after each.
 
     Each objective resolves to its own AttackVector by id — the plan never carries a URL, so Mewtwo
     builds the request from the vector's own host and path and the guard sees the vector's origin.
-    The objective's outcome (finding / no-finding / blocked) is persisted, so a confirmed finding
-    unblocks dependents on the next pass. ``max_vectors`` bounds how many objectives one run works."""
+    An authorization objective is worked by the cross-account id-swap probe when swap accounts are
+    configured; every other objective by the AI-payload explorer. The objective's outcome (finding /
+    no-finding / blocked) is persisted, so a confirmed finding unblocks dependents on the next pass.
+    ``max_vectors`` bounds how many objectives one run works."""
     plan_repo = PlanRepository(get_db(db_path))
     all_findings: list[Finding] = []
     worked = 0
@@ -244,19 +286,33 @@ async def _explore_from_plan(target_id, db_path, http, ai, findings_repo, eviden
             break
         obj = frontier[0]
         vector = by_id.get(obj.vector_id)
-        if vector is None:
+
+        use_swap = bool(swap_auths) and len(swap_auths or {}) >= 2 and vector is not None \
+            and _is_access_control(vector, obj.bug_class)
+
+        if vector is None and not use_swap:
             warn(f"  objective '{obj.title[:50]}' names vector {obj.vector_id} with no testable "
                  "parameters; marking blocked")
             obj.status, obj.outcome = "blocked", "blocked"
             plan_repo.upsert(obj)
             worked += 1
             continue
+
         console.print(f"\n[dim]Objective [{obj.priority}]:[/dim] {obj.title[:58]}  "
-                      f"[dim]{obj.bug_class} · {vector.parameters}[/dim]")
-        fs, outcome = await _explore_one_vector(
-            vector, http, ai, target_id, db_path, findings_repo,
-            evidence_dir, tech_stack, max_tests,
-        )
+                      f"[dim]{obj.bug_class} · "
+                      f"{'id-swap' if use_swap else vector.parameters}[/dim]")
+
+        if use_swap:
+            from ..authz import idswap
+            fs, outcome, counts = await idswap.probe_vector(
+                get_db(db_path), target_id, vector, swap_auths, findings_repo=findings_repo)
+            if outcome == "blocked":
+                console.print(f"  [dim]id-swap: {counts.get('note', 'no objects to swap')}[/dim]")
+        else:
+            fs, outcome = await _explore_one_vector(
+                vector, http, ai, target_id, db_path, findings_repo,
+                evidence_dir, tech_stack, max_tests,
+            )
         obj.status = "blocked" if outcome == "blocked" else "passed"
         obj.outcome = outcome
         if outcome == "finding":
