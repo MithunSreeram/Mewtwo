@@ -499,14 +499,22 @@ def client(
     follow_redirects: bool = True,
     headers: dict | None = None,
     pol: Policy | None = None,
+    auth: httpx.Auth | None = None,
 ) -> httpx.AsyncClient:
-    """HTTP client for target traffic. Every request is scope-checked, rate-limited, logged."""
+    """HTTP client for target traffic. Every request is scope-checked, rate-limited, logged.
+
+    ``auth`` is an optional ``httpx.Auth`` (see ``mewtwo.modules.auth.session.ScopedAuth``) that adds
+    an authenticated session's credentials to in-scope requests. It runs around this transport, so a
+    request it builds is still scope-checked and logged before anything is sent; it never changes the
+    scope the guard enforces.
+    """
     p = pol or policy()
     return httpx.AsyncClient(
         transport=GuardTransport(p),
         timeout=httpx.Timeout(timeout),
         follow_redirects=follow_redirects,
         headers={"User-Agent": DEFAULT_UA, **(headers or {})},
+        auth=auth,
     )
 
 

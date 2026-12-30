@@ -305,6 +305,41 @@ Checks built in:
 
 ---
 
+### Scanning behind a login
+
+Most real bugs live behind authentication. An **auth profile** is the recipe for one test identity;
+scans use it with `--as <name>`. Use only accounts you own, on a target in scope.
+
+```bash
+# A form login: capture the session cookie and (optionally) a token from the JSON response
+mewtwo auth profile add alice \
+  --login-url https://app.example.com/login \
+  --username alice --password-env ALICE_PW \
+  --token-json-path data.access_token
+
+# A static bearer token, or HTTP basic
+mewtwo auth profile add svc --kind token --token-env SVC_TOKEN --host api.example.com
+mewtwo auth profile add b   --kind basic --username alice --password-env ALICE_PW --host app.example.com
+
+# Check the login (honours --dry-run); optionally hand the live session to the authz matrix
+mewtwo auth login alice
+mewtwo auth login alice --save-authz
+
+# Scan while logged in — crawl, map and test behind the login
+mewtwo recon run -d app.example.com --as alice     # authenticated crawl
+mewtwo surface map --as alice                      # map the authenticated surface too
+mewtwo hunt explore --as alice                     # test vectors behind the login
+```
+
+The credentials are **host-bound** — a token for `app.example.com` is never sent to another host,
+even one that is also in scope — and the login, any refresh, and the authenticated traffic all go
+through the same scope guard as every other request. If the session expires mid-scan (a `401` by
+default), Mewtwo refreshes it (a refresh endpoint, or by logging in again) and retries once. Add a
+`--refresh-url` to the profile for token/session refresh; otherwise it re-logs in. Credentials live
+only in the workspace DB (or an env var you name) and are never written to the request log.
+
+---
+
 ### 6. Manage Findings
 
 ```bash
@@ -333,7 +368,20 @@ mewtwo findings cvss <id>
 
 # AI enrichment — Claude writes impact, reproduction steps, and remediation
 mewtwo findings enrich <id>
+
+# Triage — fold near-duplicate findings into impact-ranked clusters (read-only)
+mewtwo findings triage
+mewtwo findings triage --details           # list the affected endpoints per cluster
+
+# Dedup — collapse near-duplicate *drafts* (same bug across /users/1, /users/2, …) into one
+mewtwo findings dedup                       # preview
+mewtwo findings dedup --apply               # mark the extras 'duplicate'; the representative is kept
 ```
+
+Triage clusters are deterministic (no AI, no requests): a bug is folded only when another finding shares
+its vuln class, host, id-templated URL and injected parameter, so id-only variants collapse while distinct
+endpoints stay apart. `dedup --apply` only ever touches `draft` findings — a `confirmed`/`reported`/
+`accepted` status a human set is never downgraded.
 
 Severity levels: `critical` · `high` · `medium` · `low` · `informational`
 
@@ -354,9 +402,10 @@ mewtwo report scan --include all         # include drafts too, mid-engagement
 mewtwo report scan -o ~/reports/acme     # writes acme.md
 ```
 
-Session cookies/tokens in the curl become placeholders, so the report is safe to share as-is. When the
-findings triage module has clustered the findings, `report scan` uses its clusters and triage order; until
-then it groups by vuln class and host. See the full run guide in [`docs/REPORTING.md`](docs/REPORTING.md).
+Session cookies/tokens in the curl become placeholders, so the report is safe to share as-is. Grouping and
+ordering come from the findings dedup/triage module (`mewtwo findings triage`), so the same bug across
+id-templated sibling endpoints folds into one section. See the full run guide in
+[`docs/REPORTING.md`](docs/REPORTING.md).
 
 Prefer a flat per-row report instead?
 

@@ -37,6 +37,7 @@ System UI for text, `--mono` for anything a hunter copies or compares: hostnames
 
 - `.btn`, `.btn-primary`, `.btn-secondary`, `.btn-ghost`, `.btn-danger`, `.btn-icon`, `.btn-sm`
 - `.input` (text and select), `.input-bare`, `.switch` (checkbox toggle), `.field`
+- `.dd` themed dropdown: `app.js` wraps every `select.input` in a trigger and a menu with the workspace switcher's look (menu, accent edge on the highlighted row, check on the chosen one). The native select stays hidden underneath, so read `.value` and listen for `change` as usual; if code sets `.value` itself, dispatch `change` after it so the trigger updates. Styles live next to the switcher in `../style.css`.
 - `.pill` (`.on`, `.warn`, `.bad`) for the command bar, `.tag` (`.tag-plain`, `.tag-mono`) for data, `.dot` (`.live`, `.bad`) for states
 - `.box` with `.box-head`, `.table-wrap` around `.table` (sticky header, row hover with an accent edge)
 - `.dialog`, `.drawer` (slide-over with a severity edge), `.toast`, `.empty-state`

@@ -82,15 +82,16 @@ mewtwo report draft <id> --platform hackerone      # or bugcrowd
 mewtwo report submit <id> --platform hackerone     # prints the final text for YOU to paste
 ```
 
-## Where the clusters come from (triage seam)
+## Where the clusters come from
 
-`report scan` groups findings into unique bugs through one seam, so it slots onto the findings
-dedup/triage module the moment that lands, and still works on its own until then. First source present
-wins (see `mewtwo/modules/report/clusters.py`):
+`report scan` doesn't do its own grouping — it calls the findings dedup/triage module
+(`mewtwo/modules/findings/triage.py`, `cluster_findings`), the same layer behind `mewtwo findings triage`
+and `mewtwo findings dedup`. That module folds near-duplicate findings (the same bug across id-templated
+sibling endpoints, paginated URLs or query-value variants) into one impact-ranked cluster. The report
+presents those clusters in that order; within each one it leads with the member that has a replayable
+request, so the curl PoC works.
 
-1. a **`finding_clusters` table** written by the triage module —
-   `cluster_id, finding_id, is_primary?, rank?, confidence?` (lower `rank` sorts first);
-2. a **`cluster_id` column** on the `findings` table (with optional `triage_rank`, `triage_confidence`);
-3. **fallback:** group confirmed findings by `(vuln_class, host)`, ordered by severity.
-
-The report never writes to the database and makes no scope or sending decisions of its own.
+So the two compose: run `mewtwo findings dedup --apply` to collapse near-duplicate drafts at the findings
+level if you like, then `report scan` groups whatever is confirmed. The report never writes to the
+database and makes no scope or sending decision of its own; if the triage module is ever unavailable it
+falls back to one cluster per finding.

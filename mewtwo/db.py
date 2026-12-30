@@ -224,6 +224,16 @@ def _ensure_schema(db: sqlite_utils.Database) -> None:
         }, pk="id")
         db["traffic"].create_index(["target_id", "method", "url", "session"], if_not_exists=True)
 
+    # v1.5 — authenticated-session profiles (the login recipes for `scan --as <name>`)
+    if "auth_profiles" not in db.table_names():
+        db["auth_profiles"].create({
+            "id": str,
+            "target_id": str,
+            "name": str,
+            "profile_json": str,
+        }, pk="id")
+        db["auth_profiles"].create_index(["target_id", "name"], unique=True, if_not_exists=True)
+
     if "authz_sessions" not in db.table_names():
         db["authz_sessions"].create({
             "id": str,

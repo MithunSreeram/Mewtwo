@@ -67,11 +67,15 @@ def run_hunt_cmd(category, vector_id, check_names, no_ai):
 @click.option("--vector-id", help="Explore a specific vector by ID prefix")
 @click.option("--max-vectors", default=20, show_default=True, help="Most vectors to explore")
 @click.option("--max-tests", default=4, show_default=True, help="Most AI tests per vector")
-def explore_cmd(vector_id, max_vectors, max_tests):
+@click.option("--as", "as_session", default="",
+              help="Test while logged in as this auth profile (mewtwo auth profile ...).")
+def explore_cmd(vector_id, max_vectors, max_tests, as_session):
     """AI test mode: the model proposes payloads from its own knowledge; Mewtwo tests each one.
 
     Every request still goes through the scope guard, and destructive payloads are dropped before
-    they are sent. Needs the AI (ANTHROPIC_API_KEY); honours the global --dry-run."""
+    they are sent. Needs the AI (ANTHROPIC_API_KEY); honours the global --dry-run.
+    With --as <profile>, requests carry an authenticated session so vectors behind the login can be
+    exercised (host-bound credentials, still scope-checked)."""
     from .explore import run_explore
     from ...modules.ai.client import AIClient
 
@@ -82,6 +86,15 @@ def explore_cmd(vector_id, max_vectors, max_tests):
         error(str(e))
         raise SystemExit(1)
 
+    auth = None
+    if as_session:
+        from ...modules.auth.session import AuthError, load_auth
+        try:
+            auth = load_auth(db, target_row["id"], as_session)
+        except AuthError as e:
+            error(str(e))
+            raise SystemExit(1)
+
     findings = asyncio.run(run_explore(
         target_id=target_row["id"],
         db_path=config.db_path(ws),
@@ -90,6 +103,7 @@ def explore_cmd(vector_id, max_vectors, max_tests):
         max_vectors=max_vectors,
         max_tests=max_tests,
         vector_id=vector_id,
+        auth=auth,
     ))
 
     if findings:

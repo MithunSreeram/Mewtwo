@@ -7,10 +7,11 @@
   affected location), ordered by triage priority, each with reproduction steps and a ready-to-run `curl`
   PoC built from the saved request. Session cookies/tokens in the curl are shown as placeholders, so the
   report is safe to share as-is. Renders Markdown, HTML and PDF; writes files only and submits nothing.
-- **Triage seam (`mewtwo/modules/report/clusters.py`).** The scan report reads its grouping from the
-  findings dedup/triage module when present (a `finding_clusters` table, or a `cluster_id` column on
-  `findings`, with optional `rank`/`confidence`), and falls back to grouping by `(vuln_class, host)`
-  until then — so it slots onto that module the moment it lands without depending on it to build now.
+- **Clustering (`mewtwo/modules/report/clusters.py`).** The scan report groups findings into unique bugs
+  through the findings dedup/triage module (`findings.triage.cluster_findings`): near-duplicate findings
+  across id-templated sibling endpoints fold into one section, impact-ranked. Within each cluster the
+  report picks the member with a replayable request so its curl PoC works. If the triage module is
+  unavailable it falls back to one cluster per finding, so a report is always produced.
 - Run guide `docs/REPORTING.md` (install → scan → confirm → report) and a one-line `pipx` install.
 
 ### Changed
@@ -18,8 +19,40 @@
   (`enrich_findings`, `build_executive_summary`); `report generate` and `report scan` reuse both, so a
   second report over the same findings still pays nothing. No change to `report generate`'s output.
 
+## Unreleased — findings dedup and triage
+### Added
+- **`mewtwo findings triage` and `mewtwo findings dedup`** (`mewtwo/modules/findings/triage.py`): a layer
+  above the exact-signature dedup in `FindingRepository.upsert`. It folds *near*-duplicate findings — the
+  same bug across templated or sibling endpoints (`/users/1/profile`, `/users/2/profile`), paginated URLs
+  or query-value variants — into one cluster, and ranks the clusters by impact so the noise is cut before
+  anything reaches a report.
+  - Clustering is deterministic (no AI, no requests): two findings cluster only when they share a vuln
+    class, a host, an id-templated URL and the injected parameter. URL templating folds all-digit, UUID,
+    long-hex and long mixed-token path segments and drops query *values* (keeping the sorted set of keys),
+    while plain words, slugs and distinct hosts stay apart — so id-only variants collapse but genuinely
+    distinct endpoints don't.
+  - Impact ranking blends the representative's severity, the most-advanced status in the cluster, and a
+    small capped breadth bonus for the number of distinct affected endpoints (never enough to jump a
+    severity tier).
+  - `findings triage` is read-only (add `--details` to list endpoints per cluster). `findings dedup`
+    previews by default; `--apply` marks the near-duplicate **drafts** as `duplicate` and keeps the
+    highest-impact representative. A `confirmed`/`reported`/`accepted` status a human set is never touched,
+    mirroring the rule that a hunt re-run must not downgrade an advanced status.
+
 ## Unreleased — follow-ups to the Rust ports
 ### Added
+- **Authenticated scanning (`mewtwo auth`)**: log in once and scan behind the login. An *auth
+  profile* is the recipe for a test identity — a form login (captures the Set-Cookie and/or a token
+  from the JSON response), a static bearer token, or HTTP basic — with optional token/session
+  refresh (a refresh endpoint, or re-login) on expiry. Run `recon run --as <name>`, `recon crawl
+  --as`, `surface map --as` and `hunt explore --as` to crawl, map and test while logged in, so
+  endpoints that only exist behind the login are discovered and exercised. Credentials are
+  *host-bound* (a token for `app.example.com` is never attached to another host, even one in scope),
+  and the login, the refresh and the authenticated traffic all go through the scope guard exactly as
+  everything else does — nothing here opens its own client or bypasses the guard, and `--dry-run`
+  sends no login so the scan simply runs unauthenticated. `mewtwo auth login <name> --save-authz`
+  hands the live session to the authorization matrix. Credentials live only in the workspace DB (or
+  an env var you name) and are never written to the request log.
 - **Release workflow** (`.github/workflows/release.yml`): builds the `mewtwo_fast` wheel (manylinux2014,
   macOS universal2, Windows) and the `mewtwo-portscan` binary for each, smoke-tests them and writes
   SHA-256 checksums. A pushed `v*` tag creates a *draft* release; pull requests that touch `rust/` only

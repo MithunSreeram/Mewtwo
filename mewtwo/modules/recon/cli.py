@@ -14,6 +14,16 @@ from ...storage.targets import TargetRepository
 from ...utils.console import console, error, info, success
 
 
+def _load_auth(db, target_id, name):
+    from ...modules.auth.session import AuthError, load_auth
+
+    try:
+        return load_auth(db, target_id, name)
+    except AuthError as e:
+        error(str(e))
+        raise SystemExit(1)
+
+
 def _get_workspace_and_target():
     ws = config.require_active_workspace()
     db = get_db(config.db_path(ws))
@@ -35,7 +45,9 @@ def recon_group():
               type=click.Choice(["subdomains", "ports", "tech", "urls", "js", "wayback"]))
 @click.option("--passive-only", is_flag=True, help="Skip active enumeration tools")
 @click.option("--no-ai", is_flag=True, help="Skip AI analysis pass")
-def run_recon(domain, only, passive_only, no_ai):
+@click.option("--as", "as_session", default="",
+              help="Crawl while logged in as this auth profile (mewtwo auth profile ...).")
+def run_recon(domain, only, passive_only, no_ai, as_session):
     """Run all recon steps against the active target."""
     from ...models.target import Target
     from .runner import run_full_recon
@@ -64,6 +76,8 @@ def run_recon(domain, only, passive_only, no_ai):
     steps = set(only) if only else None
     info(f"Starting recon for [bold]{target.name}[/bold] ({root_domain})")
 
+    auth = _load_auth(db, target.id, as_session) if as_session else None
+
     summary = asyncio.run(run_full_recon(
         target=target,
         db_path=config.db_path(ws),
@@ -72,6 +86,7 @@ def run_recon(domain, only, passive_only, no_ai):
         passive_only=passive_only,
         use_ai=not no_ai,
         domain=root_domain,
+        auth=auth,
     ))
 
     console.print("\n[bold]Recon Summary:[/bold]")
@@ -201,7 +216,9 @@ def tech_cmd(url):
 @click.argument("url")
 @click.option("--depth", default=3, show_default=True)
 @click.option("--scope-only", is_flag=True)
-def crawl_cmd(url, depth, scope_only):
+@click.option("--as", "as_session", default="",
+              help="Crawl while logged in as this auth profile (mewtwo auth profile ...).")
+def crawl_cmd(url, depth, scope_only, as_session):
     """Crawl from a seed URL."""
     from .crawler import crawl
 
@@ -215,7 +232,9 @@ def crawl_cmd(url, depth, scope_only):
         ))
         scope_patterns = [r["pattern"] for r in scope_rows]
 
-    urls = asyncio.run(crawl(target_row["id"], url, depth=depth, scope_patterns=scope_patterns))
+    auth = _load_auth(db, target_row["id"], as_session) if as_session else None
+    urls = asyncio.run(crawl(target_row["id"], url, depth=depth, scope_patterns=scope_patterns,
+                             auth=auth))
     for u in urls:
         repo.upsert_url(u)
 

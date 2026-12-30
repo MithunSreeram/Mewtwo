@@ -38,8 +38,13 @@ async def crawl(
     scope_patterns: list[str] | None = None,
     max_urls: int = 500,
     concurrency: int = 15,
+    auth: httpx.Auth | None = None,
 ) -> list[DiscoveredURL]:
-    """BFS crawler. Returns DiscoveredURL models."""
+    """BFS crawler. Returns DiscoveredURL models.
+
+    Pass ``auth`` (a ``ScopedAuth``) to crawl while logged in, so pages that only exist behind the
+    login are discovered. The credentials are host-bound and every request still goes through the
+    scope guard."""
     visited: set[str] = set()
     queue: deque[tuple[str, int]] = deque([(seed_url, 0)])
     results: list[DiscoveredURL] = []
@@ -89,7 +94,7 @@ async def crawl(
             return next_urls
 
     # One client for the whole crawl: connections are reused instead of a new TLS handshake per page.
-    async with guard.client(timeout=10) as http:
+    async with guard.client(timeout=10, auth=auth) as http:
         await _crawl_loop(queue, visited, results, fetch, max_urls, concurrency)
 
     console.print(f"  [dim]Crawled {len(results)} URLs[/dim]")

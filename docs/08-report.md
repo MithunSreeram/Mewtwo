@@ -200,21 +200,18 @@ report through a local server (`python -m http.server 8000` in the reports dir).
 
 ---
 
-## clusters.py — the scan report's triage seam
+## clusters.py — grouping the scan report
 
 `mewtwo report scan` produces one shareable write-up for the whole engagement, where each section is a
-**unique bug** rather than one finding row. `clusters.py` turns the flat list of confirmed findings into
-ordered `FindingCluster`s and is the single seam the report reads grouping from:
-
-1. a `finding_clusters` table (written by the findings dedup/triage module) —
-   columns `cluster_id, finding_id, is_primary?, rank?, confidence?`, lower `rank` sorts first;
-2. a `cluster_id` column on `findings` (optional `triage_rank`, `triage_confidence`);
-3. fallback when neither is present: group by `(vuln_class, host)`, ordered by severity.
-
-This is why the report can be built and tested before the triage module lands, and picks up real
-clusters automatically once it does. The module is read-only — it never writes to the DB, and it makes
-no scope or submission decision. The cluster's `severity` is the most severe of its members; the
-representative (`primary`) is the member with a replayable request, so the PoC curl is always buildable.
+**unique bug** rather than one finding row. `clusters.py` delegates the grouping to the findings
+dedup/triage module (`findings.triage.cluster_findings`) — the same layer behind `mewtwo findings triage`
+— which folds near-duplicate findings (the same bug across id-templated sibling endpoints) into one
+impact-ranked cluster. `clusters.py` only adapts those clusters into the report's view: the cluster's
+`severity` is the most severe of its members, its `locations` list every affected URL, and the
+representative (`primary`) is re-picked as the member with a replayable request so the PoC curl is always
+buildable (the triage module's own representative optimises for status/severity, not evidence). The module
+is read-only — no DB writes, no scope or submission decision — and falls back to one cluster per finding
+if the triage module is ever unavailable.
 
 ## builder.py — `build_scan_report_context`
 

@@ -175,10 +175,9 @@ def build_scan_report_context(
     include_statuses: list[str] | None = None,
     use_ai: bool = True,
 ) -> dict:
-    """Context for the scan report: confirmed findings grouped into unique bugs (clusters), triage-
-    ordered, each with a ready-to-run curl PoC built from the representative finding's evidence.
-
-    Consumes the findings triage module's clusters when present; otherwise groups by (class, host).
+    """Context for the scan report: confirmed findings grouped into unique bugs (clusters) by the
+    findings triage module, impact-ordered, each with a ready-to-run curl PoC built from the
+    representative finding's evidence.
     """
     from .clusters import load_clusters
 

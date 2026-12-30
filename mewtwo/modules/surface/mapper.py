@@ -4,23 +4,57 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ... import guard
 from ...db import get_db
 from ...models.surface import AttackVector, VectorCategory
 from ...storage.recon import ReconRepository
 from ...storage.surface import SurfaceRepository
-from ...utils.console import info, success
+from ...utils.console import info, success, warn
 from .heuristics import map_from_recon
+
+
+async def _authenticated_discovery(target_id: str, recon: ReconRepository, auth) -> int:
+    """Crawl alive, in-scope hosts while logged in so endpoints behind the login land in the URL set.
+
+    Every request goes through the scope guard; credentials are host-bound. Returns URLs stored."""
+    from ..recon.crawler import crawl
+
+    scope = guard.policy().scope
+    alive = [s["hostname"] for s in recon.subdomains_for(target_id) if s.get("is_alive")]
+    seeds = [h for h in alive if scope.allows(f"https://{h}/") or scope.allows(f"http://{h}/")]
+    if not seeds:
+        warn("  no alive in-scope hosts to crawl authenticated; map uses existing recon only")
+        return 0
+    stored = 0
+    for host in seeds[:10]:
+        for scheme in ("https", "http"):
+            urls = await crawl(target_id, f"{scheme}://{host}/", depth=2, auth=auth)
+            if any(u.status_code for u in urls):
+                for u in urls:
+                    recon.upsert_url(u)
+                    stored += 1
+                break
+    success(f"Authenticated crawl added {stored} URL(s) to the surface")
+    return stored
 
 
 async def run_surface_map(
     target_id: str,
     db_path: Path,
     use_ai: bool = True,
+    auth=None,
 ) -> list[AttackVector]:
-    """Map attack surface from recon data. Optionally expand with AI."""
+    """Map attack surface from recon data. Optionally expand with AI.
+
+    With ``auth`` (a ``ScopedAuth``), an authenticated crawl of the alive in-scope hosts runs first,
+    so endpoints that only appear once logged in are discovered and mapped alongside the rest."""
     db = get_db(db_path)
     recon = ReconRepository(db)
     surf = SurfaceRepository(db)
+
+    if auth is not None:
+        info("Discovering authenticated surface (logged-in crawl)...")
+        await _authenticated_discovery(target_id, recon, auth)
 
     urls = recon.urls_for(target_id)
     techs = recon.techs_for(target_id)

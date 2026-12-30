@@ -1,31 +1,20 @@
-"""Clustering + triage seam for the scan report.
+"""Clustering seam for the scan report.
 
-A scan ends in *one* shareable write-up, where each section is a unique bug rather than one
-raw finding row. This module turns the flat list of findings into ordered clusters.
+A scan ends in *one* shareable write-up, where each section is a unique bug rather than one raw finding
+row. Grouping is delegated to the findings dedup/triage module (``mewtwo/modules/findings/triage.py``):
+its ``cluster_findings`` folds near-duplicate findings — the same bug across templated or sibling
+endpoints (``/users/1/profile``, ``/users/2/profile``), paginated URLs or query-value variants — into one
+cluster, and ranks the clusters by impact. The report presents those clusters, in that order.
 
-Where the clusters come from (first source that is present wins), so the report slots onto the
-findings dedup/triage module the moment that module lands, and still works on its own until then:
-
-  1. a ``finding_clusters`` table (written by ``mewtwo findings triage``). Columns read:
-         cluster_id   TEXT               groups findings that are the same bug
-         finding_id   TEXT
-         is_primary   INTEGER  optional  1 marks the representative finding
-         rank         REAL     optional  triage order, lower sorts first
-         confidence   TEXT     optional  high | medium | low
-  2. a ``cluster_id`` column on the ``findings`` table (with optional ``triage_rank`` and
-     ``triage_confidence`` columns), for a triage module that writes onto the rows directly.
-  3. fallback — no triage output yet: group confirmed findings by (vuln_class, host) so
-     the same bug across several endpoints reads as one section. Purely presentational;
-     a real cluster_id from (1) or (2) overrides it once the triage module is merged.
-
-Only the storage's own signature de-dup (class + url + parameter, in FindingRepository) runs
-before this; this module never writes to the database and decides nothing about scope or sending.
+This module only adapts the triage clusters into the report's view and picks, within each cluster, the
+member that makes the best write-up (one with a replayable request, so the curl PoC works). It never
+writes to the database and makes no scope or submission decision. If the triage module is somehow
+unavailable, it falls back to one cluster per finding so a report is still produced.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from urllib.parse import urlparse
 
 from ...models.finding import Finding
 
@@ -39,8 +28,8 @@ class FindingCluster:
     key: str
     primary: Finding
     members: list[Finding]
-    source: str = "signature"      # "triage" (from the triage module) or "signature" (fallback)
-    rank: float | None = None      # triage order when the triage module provides it
+    source: str = "triage"         # "triage" (from the triage module) or "solo" (import-failure fallback)
+    rank: float | None = None      # position in the triage module's impact order; lower sorts first
     confidence: str = ""
 
     @property
@@ -64,7 +53,6 @@ class FindingCluster:
 
     @property
     def sort_key(self) -> tuple:
-        # Triage rank first when present; then severity; then the bug seen in more places.
         rank = self.rank if self.rank is not None else float(_SEVERITY_ORDER.get(self.severity, 9))
         return (rank, _SEVERITY_ORDER.get(self.severity, 9), -len(self.members))
 
@@ -87,87 +75,36 @@ def _pick_primary(members: list[Finding]) -> Finding:
     )[0]
 
 
-def _triage_map(db) -> dict[str, dict] | None:
-    """finding_id -> {cluster_id, is_primary, rank, confidence} from the triage module, or None.
-
-    Tolerates missing optional columns, so a minimal triage table (cluster_id + finding_id) works.
-    """
-    tables = set(db.table_names())
-
-    def opt(row, col, cols, default=None):
-        return row.get(col) if col in cols else default
-
-    if "finding_clusters" in tables:
-        cols = set(db["finding_clusters"].columns_dict)
-        if {"cluster_id", "finding_id"} <= cols:
-            out: dict[str, dict] = {}
-            for r in db["finding_clusters"].rows:
-                out[r["finding_id"]] = {
-                    "cluster_id": r.get("cluster_id"),
-                    "is_primary": bool(opt(r, "is_primary", cols)),
-                    "rank": opt(r, "rank", cols),
-                    "confidence": opt(r, "confidence", cols, "") or "",
-                }
-            if out:
-                return out
-
-    if "findings" in tables and "cluster_id" in set(db["findings"].columns_dict):
-        cols = set(db["findings"].columns_dict)
-        out = {}
-        for r in db["findings"].rows:
-            cid = r.get("cluster_id")
-            if not cid:
-                continue
-            out[r["id"]] = {
-                "cluster_id": cid,
-                "is_primary": False,
-                "rank": opt(r, "triage_rank", cols),
-                "confidence": opt(r, "triage_confidence", cols, "") or "",
-            }
-        if out:
-            return out
-
-    return None
-
-
 def load_clusters(db, findings: list[Finding]) -> list[FindingCluster]:
-    """Group ``findings`` into ordered clusters, consuming the triage module's output if present."""
+    """Group ``findings`` into impact-ordered clusters using the findings triage module.
+
+    ``db`` is accepted for API symmetry with the other builders and for a future triage layer that
+    persists clusters; the grouping itself is deterministic and needs only the findings.
+    """
     if not findings:
         return []
 
     by_id = {f.id: f for f in findings}
-    triage = _triage_map(db)
-    groups: dict[str, list[Finding]] = {}
-    meta: dict[str, dict] = {}
 
-    if triage:
-        for fid, f in by_id.items():
-            row = triage.get(fid)
-            cid = (row or {}).get("cluster_id") or f"solo:{fid}"
-            groups.setdefault(cid, []).append(f)
-            if row:
-                m = meta.setdefault(cid, {"primary": None, "rank": None, "confidence": ""})
-                if row.get("is_primary"):
-                    m["primary"] = fid
-                if row.get("rank") is not None:
-                    m["rank"] = row["rank"] if m["rank"] is None else min(m["rank"], row["rank"])
-                if row.get("confidence"):
-                    m["confidence"] = row["confidence"]
-        source = "triage"
-    else:
-        for f in findings:
-            host = urlparse(f.url).netloc or f.url
-            groups.setdefault(f"{f.vuln_class.lower()}@{host}", []).append(f)
-        source = "signature"
+    try:
+        from ...modules.findings.triage import cluster_findings
+    except Exception:
+        # Triage module unavailable: one cluster per finding (never over-merge distinct bugs).
+        order = sorted(findings, key=lambda f: _SEVERITY_ORDER.get(f.severity.value, 9))
+        return [FindingCluster(key=f.id, primary=f, members=[f], source="solo", rank=float(i))
+                for i, f in enumerate(order)]
 
     clusters: list[FindingCluster] = []
-    for cid, members in groups.items():
-        members.sort(key=lambda m: _SEVERITY_ORDER.get(m.severity.value, 9))
-        m = meta.get(cid, {})
-        primary = by_id.get(m.get("primary")) or _pick_primary(members)
+    for i, tc in enumerate(cluster_findings(findings)):
+        members = [by_id[mid] for mid in tc.member_ids if mid in by_id]
+        if not members:
+            continue
         clusters.append(FindingCluster(
-            key=cid, primary=primary, members=members, source=source,
-            rank=m.get("rank"), confidence=m.get("confidence", ""),
+            key=tc.key,
+            primary=_pick_primary(members),
+            members=members,
+            source="triage",
+            rank=float(i),            # cluster_findings already returns highest-impact first
         ))
 
     clusters.sort(key=lambda c: c.sort_key)

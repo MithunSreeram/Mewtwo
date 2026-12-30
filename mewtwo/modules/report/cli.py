@@ -100,10 +100,9 @@ def generate_cmd(fmt, output, include_status, no_ai):
 def scan_cmd(fmt, output, include_status, no_ai):
     """One shareable write-up for the whole scan.
 
-    Confirmed findings are grouped into unique bugs (the same issue across several endpoints becomes
-    one section), ordered by triage priority, each with repro steps and a ready-to-run curl. When
-    the findings triage module is present its clusters are used; otherwise findings are grouped by
-    class and host. Writes files only — Mewtwo never submits for you.
+    Confirmed findings are grouped into unique bugs by the findings triage module (the same issue
+    across id-templated sibling endpoints becomes one section), ordered by impact, each with repro
+    steps and a ready-to-run curl. Writes files only — Mewtwo never submits for you.
     """
     from .builder import build_scan_report_context
     from .renderer import render_scan_html, render_scan_markdown
