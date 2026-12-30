@@ -2,6 +2,18 @@
 
 ## Unreleased — follow-ups to the Rust ports
 ### Added
+- **Authenticated scanning (`mewtwo auth`)**: log in once and scan behind the login. An *auth
+  profile* is the recipe for a test identity — a form login (captures the Set-Cookie and/or a token
+  from the JSON response), a static bearer token, or HTTP basic — with optional token/session
+  refresh (a refresh endpoint, or re-login) on expiry. Run `recon run --as <name>`, `recon crawl
+  --as`, `surface map --as` and `hunt explore --as` to crawl, map and test while logged in, so
+  endpoints that only exist behind the login are discovered and exercised. Credentials are
+  *host-bound* (a token for `app.example.com` is never attached to another host, even one in scope),
+  and the login, the refresh and the authenticated traffic all go through the scope guard exactly as
+  everything else does — nothing here opens its own client or bypasses the guard, and `--dry-run`
+  sends no login so the scan simply runs unauthenticated. `mewtwo auth login <name> --save-authz`
+  hands the live session to the authorization matrix. Credentials live only in the workspace DB (or
+  an env var you name) and are never written to the request log.
 - **Release workflow** (`.github/workflows/release.yml`): builds the `mewtwo_fast` wheel (manylinux2014,
   macOS universal2, Windows) and the `mewtwo-portscan` binary for each, smoke-tests them and writes
   SHA-256 checksums. A pushed `v*` tag creates a *draft* release; pull requests that touch `rust/` only

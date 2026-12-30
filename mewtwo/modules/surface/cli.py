@@ -32,15 +32,31 @@ def surface_group():
 
 @surface_group.command("map")
 @click.option("--no-ai", is_flag=True)
-def map_cmd(no_ai):
-    """Map attack surface from current recon data."""
+@click.option("--as", "as_session", default="",
+              help="Discover authenticated surface first, logged in as this auth profile.")
+def map_cmd(no_ai, as_session):
+    """Map attack surface from current recon data.
+
+    With --as <profile>, an authenticated crawl runs first so endpoints behind the login are mapped
+    too (host-bound credentials, still scope-checked)."""
     from .mapper import run_surface_map
 
     ws, db, target_row = _get_workspace_and_db()
+
+    auth = None
+    if as_session:
+        from ...modules.auth.session import AuthError, load_auth
+        try:
+            auth = load_auth(db, target_row["id"], as_session)
+        except AuthError as e:
+            error(str(e))
+            raise SystemExit(1)
+
     vectors = asyncio.run(run_surface_map(
         target_id=target_row["id"],
         db_path=config.db_path(ws),
         use_ai=not no_ai,
+        auth=auth,
     ))
     _print_vectors_table(vectors)
 
