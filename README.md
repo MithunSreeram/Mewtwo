@@ -7,7 +7,7 @@ and tells you what to test next. You stay in control: it never sends a request o
 <p align="center">
   <img alt="python" src="https://img.shields.io/badge/python-3.10%2B-b388ff">
   <img alt="tests" src="https://github.com/MithunSreeram/Mewtwo/actions/workflows/tests.yml/badge.svg">
-  <img alt="version" src="https://img.shields.io/badge/version-1.2.0-ff4fd8">
+  <img alt="version" src="https://img.shields.io/badge/version-1.4.0-ff4fd8">
 </p>
 
 <p align="center"><img src="docs/assets/demo.gif" alt="Mewtwo finding that bob can read alice's orders" width="900"></p>
