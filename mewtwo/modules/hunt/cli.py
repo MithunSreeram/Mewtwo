@@ -69,13 +69,18 @@ def run_hunt_cmd(category, vector_id, check_names, no_ai):
 @click.option("--max-tests", default=4, show_default=True, help="Most AI tests per vector")
 @click.option("--as", "as_session", default="",
               help="Test while logged in as this auth profile (mewtwo auth profile ...).")
-def explore_cmd(vector_id, max_vectors, max_tests, as_session):
+@click.option("--swap-with", "swap_with", multiple=True,
+              help="Also run the cross-account id-swap probe (BOLA/IDOR): this account plus --as "
+                   "try to read each other's registered objects (mewtwo authz object add). Repeatable.")
+def explore_cmd(vector_id, max_vectors, max_tests, as_session, swap_with):
     """AI test mode: the model proposes payloads from its own knowledge; Mewtwo tests each one.
 
     Every request still goes through the scope guard, and destructive payloads are dropped before
     they are sent. Needs the AI (ANTHROPIC_API_KEY); honours the global --dry-run.
     With --as <profile>, requests carry an authenticated session so vectors behind the login can be
-    exercised (host-bound credentials, still scope-checked)."""
+    exercised (host-bound credentials, still scope-checked). With --swap-with <profile> (and --as),
+    an authorization objective in the plan is worked by the read-only id-swap probe across those
+    accounts; with no plan, a flat id-swap pass runs over the registered objects."""
     from .explore import run_explore
     from ...modules.ai.client import AIClient
 
@@ -104,6 +109,7 @@ def explore_cmd(vector_id, max_vectors, max_tests, as_session):
         max_tests=max_tests,
         vector_id=vector_id,
         auth=auth,
+        swap_accounts=([as_session] if as_session else []) + list(swap_with) or None,
     ))
 
     if findings:
