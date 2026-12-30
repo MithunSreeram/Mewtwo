@@ -68,7 +68,7 @@ def test_object_add_rejects_unsafe_method(two_accounts):
     res = CliRunner().invoke(root, ["authz", "object", "add", f"http://{two_accounts}/api/orders?id=1",
                                     "--owner", "alice", "--method", "DELETE"], catch_exceptions=False)
     assert res.exit_code != 0
-    assert "safe" in res.output.lower()
+    assert "read-only" in res.output.lower()
 
 
 def test_static_auth_is_host_bound():
