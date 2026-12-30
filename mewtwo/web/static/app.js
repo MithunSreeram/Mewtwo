@@ -794,7 +794,10 @@ function wireImport() {
     const rd = new FileReader();
     rd.onload = () => {
       $("imp-text").value = rd.result;
-      if (/\.csv$/i.test(f.name)) $("imp-paste-platform").value = "hackerone";
+      if (/\.csv$/i.test(f.name)) {
+        $("imp-paste-platform").value = "hackerone";
+        $("imp-paste-platform").dispatchEvent(new Event("change"));
+      }
     };
     rd.readAsText(f);
   });
@@ -1066,6 +1069,189 @@ function wireWsMenu() {
   document.addEventListener("click", (e) => { if (!$("ws-pick").contains(e.target)) closeWsMenu(); });
 }
 
+// --------------------------------------------------------- themed dropdowns
+// Every <select class="input"> gets the workspace switcher's look: a styled trigger and a
+// menu that drive the native select. The select stays in the page, hidden, so code keeps
+// reading .value and listening for "change" as before. Code that sets .value itself should
+// dispatch "change" afterwards so the trigger shows the new choice.
+let _ddOpen = null;   // the dropdown whose menu is showing
+let _ddSeq = 0;
+
+function enhanceSelect(sel) {
+  if (sel.dataset.themed || sel.multiple) return;
+  sel.dataset.themed = "1";
+  const n = ++_ddSeq;
+  const wrap = el("div", "dd");
+  sel.parentNode.insertBefore(wrap, sel);
+  wrap.appendChild(sel);
+  sel.classList.add("sr-only");
+  sel.tabIndex = -1;
+  sel.setAttribute("aria-hidden", "true");
+
+  const mono = sel.classList.contains("mono");
+  const trig = el("button", `input dd-trigger${mono ? " mono" : ""}`,
+    `<span class="dd-label" id="dd${n}-val"></span>${icon("chevron")}`);
+  trig.type = "button";
+  trig.id = `dd${n}-trigger`;
+  trig.setAttribute("aria-haspopup", "listbox");
+  trig.setAttribute("aria-expanded", "false");
+  trig.setAttribute("aria-controls", `dd${n}-list`);
+  wrap.appendChild(trig);
+
+  // accessible name: the field's <label>, else the select's aria-label
+  const labels = sel.id ? [...document.querySelectorAll(`label[for="${CSS.escape(sel.id)}"]`)] : [];
+  let nameId;
+  if (labels.length) {
+    nameId = labels[0].id || (labels[0].id = `dd${n}-name`);
+    labels.forEach((l) => l.addEventListener("click", (e) => { e.preventDefault(); if (!trig.disabled) trig.focus(); }));
+  } else {
+    const s = el("span", "sr-only", esc(sel.getAttribute("aria-label") || sel.title || ""));
+    nameId = s.id = `dd${n}-name`;
+    wrap.appendChild(s);
+  }
+  trig.setAttribute("aria-labelledby", `${nameId} dd${n}-val`);
+
+  const menu = el("div", `dd-menu${mono ? " mono" : ""}`);
+  menu.innerHTML = `<ul role="listbox" id="dd${n}-list" aria-labelledby="${nameId}"></ul>`;
+  const list = menu.firstElementChild;
+  let hl = -1, typed = "", typedAt = 0;
+  const ctl = { wrap, menu, close: () => close(), place: () => place() };
+
+  const opts = () => [...sel.options];
+  function sync() {
+    const o = sel.options[sel.selectedIndex];
+    trig.querySelector(".dd-label").textContent = o ? o.textContent : "";
+    trig.title = o && o.title ? o.title : "";
+    trig.disabled = sel.disabled;
+    if (_ddOpen === ctl) build();
+  }
+  function build() {
+    const cur = sel.selectedIndex;
+    list.innerHTML = opts().map((o, i) => `
+      <li class="dd-opt" role="option" id="dd${n}-opt-${i}" data-i="${i}" aria-selected="${i === cur}"${o.disabled ? ' aria-disabled="true"' : ""}${o.title ? ` title="${esc(o.title)}"` : ""}>
+        <span class="dd-text">${esc(o.textContent)}</span>${icon("check")}
+      </li>`).join("");
+    list.querySelectorAll(".dd-opt").forEach((li) => {
+      li.addEventListener("click", () => pick(Number(li.dataset.i)));
+      li.addEventListener("mousemove", () => highlight(Number(li.dataset.i), false));
+    });
+    if (hl >= 0) highlight(hl, false);
+  }
+  function highlight(i, scroll = true) {
+    const lis = list.querySelectorAll(".dd-opt");
+    if (!lis.length) return;
+    hl = Math.max(0, Math.min(i, lis.length - 1));
+    lis.forEach((li, j) => li.classList.toggle("hl", j === hl));
+    trig.setAttribute("aria-activedescendant", `dd${n}-opt-${hl}`);
+    if (scroll) lis[hl].scrollIntoView({ block: "nearest" });
+  }
+  function step(from, dir) {
+    const os = opts();
+    for (let i = from + dir; i >= 0 && i < os.length; i += dir) if (!os[i].disabled) return i;
+    return from;
+  }
+  function place() {
+    const r = trig.getBoundingClientRect();
+    menu.style.minWidth = `${r.width}px`;
+    const mh = menu.offsetHeight, mw = menu.offsetWidth;
+    const below = innerHeight - r.bottom;
+    const top = below < mh + 12 && r.top > below ? r.top - 6 - mh : r.bottom + 6;
+    menu.style.top = `${Math.max(8, top)}px`;
+    menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - mw - 8))}px`;
+  }
+  function open() {
+    if (trig.disabled) return;
+    if (_ddOpen && _ddOpen !== ctl) _ddOpen.close();
+    _ddOpen = ctl;
+    hl = Math.max(0, sel.selectedIndex);
+    sync();   // rebuilds the list too, since this menu now counts as open
+    document.body.appendChild(menu);
+    place();
+    trig.setAttribute("aria-expanded", "true");
+    highlight(hl);
+  }
+  function close() {
+    if (_ddOpen === ctl) _ddOpen = null;
+    menu.remove();
+    trig.setAttribute("aria-expanded", "false");
+    trig.removeAttribute("aria-activedescendant");
+  }
+  function pick(i) {
+    const o = sel.options[i];
+    close();
+    trig.focus();
+    if (!o || o.disabled || i === sel.selectedIndex) return;
+    sel.selectedIndex = i;
+    sync();
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  function typeahead(ch) {
+    const now = Date.now();
+    typed = now - typedAt > 700 ? ch : typed + ch;
+    typedAt = now;
+    const os = opts();
+    const start = typed.length === 1 ? hl + 1 : hl;
+    for (let k = 0; k < os.length; k++) {
+      const i = (start + k) % os.length;
+      if (!os[i].disabled && os[i].textContent.trim().toLowerCase().startsWith(typed)) return highlight(i);
+    }
+  }
+
+  trig.addEventListener("click", () => (_ddOpen === ctl ? close() : open()));
+  trig.addEventListener("keyup", (e) => { if (e.key === " ") e.preventDefault(); });   // Space is handled on keydown
+  trig.addEventListener("keydown", (e) => {
+    const isOpen = _ddOpen === ctl;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!isOpen) open(); else highlight(step(hl, e.key === "ArrowDown" ? 1 : -1));
+    } else if ((e.key === "Home" || e.key === "End") && isOpen) {
+      e.preventDefault();
+      highlight(e.key === "Home" ? step(-1, 1) : step(sel.options.length, -1));
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      if (isOpen) pick(hl); else open();
+    } else if (e.key === "Escape" && isOpen) {
+      e.stopPropagation();
+      close();
+    } else if (e.key === "Tab" && isOpen) {
+      close();
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!isOpen) open();
+      typeahead(e.key.toLowerCase());
+    }
+  });
+
+  // keep the trigger in step: code that sets .value directly fires "change" afterwards
+  sel.addEventListener("change", sync);
+  if (sel.form) sel.form.addEventListener("reset", () => setTimeout(sync));
+  new MutationObserver(sync).observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "selected"] });
+
+  sync();
+}
+
+function themeSelects(root) {
+  if (root.matches && root.matches("select.input")) enhanceSelect(root);
+  if (root.querySelectorAll) root.querySelectorAll("select.input").forEach(enhanceSelect);
+}
+function wireDropdowns() {
+  themeSelects(document.body);
+  // views and dialogs render selects later (findings filter, program form): theme those too
+  new MutationObserver((muts) => {
+    for (const m of muts) m.addedNodes.forEach((node) => { if (node.nodeType === 1) themeSelects(node); });
+  }).observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("click", (e) => {
+    if (_ddOpen && !_ddOpen.wrap.contains(e.target) && !_ddOpen.menu.contains(e.target)) _ddOpen.close();
+  });
+  const follow = (e) => {
+    if (!_ddOpen) return;
+    if (!_ddOpen.wrap.isConnected) return _ddOpen.close();
+    if (e && e.type === "scroll" && _ddOpen.menu.contains(e.target)) return;
+    _ddOpen.place();
+  };
+  window.addEventListener("resize", follow);
+  window.addEventListener("scroll", follow, true);
+}
+
 let _lastFocus = null;
 function openModal() {
   _lastFocus = document.activeElement;
@@ -1142,12 +1328,14 @@ function wire() {
   $("drawer-backdrop").addEventListener("click", closeDrawer);
   $("btn-new-ws").addEventListener("click", () => { closeWsMenu(); openModal(); });
   wireWsMenu();
+  wireDropdowns();
   $("ws-modal-close").addEventListener("click", closeModal);
   $("ws-cancel").addEventListener("click", closeModal);
   $("modal-backdrop").addEventListener("click", closeModal);
   $("ws-form").addEventListener("submit", submitWorkspace);
   wireImport();
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && _ddOpen) { _ddOpen.close(); return; }   // first Escape closes an open dropdown only
     if (e.key === "Escape") { closeWsMenu(); closeDrawer(); closeModal(); closeImport(); }
   });
 }
